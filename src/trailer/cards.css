@@ -1,0 +1,64 @@
+/* DEV ONLY: trailer title cards, in the game's type (src/ui/styles.css):
+   the "Paper Plane" script (--hand), Georgia ink on warm paper. */
+.tr-cards {
+  --paper: 255, 247, 232;
+  --ink: 74, 52, 40;
+  --accent: 196, 98, 64;
+  --serif: Georgia, "Times New Roman", serif;
+  --hand: "Snell Roundhand", "Bradley Hand", "Segoe Script", cursive;
+  font-family: var(--serif);
+  -webkit-font-smoothing: antialiased;
+}
+.tr-card { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.tr-card p, .tr-card h1 { margin: 0; transform: translateY(var(--tr-y, 0)); }
+
+/* a story line over the footage: a sturdy warm serif (the script is kept for the
+   title), off-white ink on a soft, wide, low-opacity dark glow; no hard box */
+.tr-line { justify-content: flex-end; padding-bottom: 13vh; }
+.tr-line p {
+  position: relative; isolation: isolate;
+  font-family: var(--serif); font-style: italic; font-weight: 400; font-size: 52px; line-height: 1.2;
+  letter-spacing: 0.01em; color: #fff4e2; max-width: 80vw; padding: 0 0.4em;
+  text-shadow: 0 0 1.5px rgba(22, 12, 8, 0.9), 0 0 4px rgba(22, 12, 8, 0.85), 0 0 9px rgba(22, 12, 8, 0.78), 0 1px 16px rgba(22, 12, 8, 0.6), 0 2px 34px rgba(22, 12, 8, 0.45);
+}
+.tr-line p::before {
+  content: ''; position: absolute; z-index: -1; inset: -2.4em -3.2em;
+  background: radial-gradient(closest-side, rgba(24, 14, 9, 0.6), rgba(24, 14, 9, 0.48) 30%, rgba(24, 14, 9, 0.24) 58%, rgba(24, 14, 9, 0.08) 82%, rgba(24, 14, 9, 0));
+}
+.tr-line.tr-high { justify-content: flex-start; padding: 8vh 0 0; }
+
+/* the paper sheet: the game's veil (radial warm paper), with a faint fibre */
+.tr-paper { background: radial-gradient(ellipse at center, rgb(var(--paper)), rgb(240, 222, 192)); }
+.tr-grain {
+  position: absolute; inset: 0; opacity: 0.35;
+  background:
+    repeating-linear-gradient(97deg, rgba(120, 90, 60, 0.025) 0 1px, transparent 1px 7px),
+    repeating-linear-gradient(7deg, rgba(120, 90, 60, 0.02) 0 1px, transparent 1px 11px);
+}
+
+/* ink on paper: the title and the call to action */
+.tr-title h1 {
+  font-family: var(--hand); font-weight: 400; font-size: 190px; line-height: 1; letter-spacing: 0.01em;
+  color: rgb(var(--ink)); transform: translateY(calc(var(--tr-y, 0) - 60px)) rotate(-2deg);
+}
+.tr-cta { justify-content: center; padding-top: 360px; }
+.tr-cta .tr-play { font-size: 84px; letter-spacing: 0.06em; color: rgb(var(--ink)); }
+.tr-cta .tr-url { margin-top: 30px; font-size: 54px; letter-spacing: 0.14em; color: rgb(var(--accent)); }
+
+/* vertical: bigger type, inside the safe area (top 220 px, bottom 380 px are platform UI) */
+body[data-aspect="9x16"] .tr-line { padding-bottom: 520px; }
+body[data-aspect="9x16"] .tr-line.tr-high { padding: 300px 0 0; }
+body[data-aspect="9x16"] .tr-line p { font-size: 72px; max-width: 920px; text-wrap: balance; }
+body[data-aspect="9x16"] .tr-title h1 { font-size: 168px; transform: translateY(calc(var(--tr-y, 0) - 160px)) rotate(-2deg); }
+body[data-aspect="9x16"] .tr-cta { padding-top: 330px; }
+body[data-aspect="9x16"] .tr-cta .tr-play { font-size: 78px; }
+body[data-aspect="9x16"] .tr-cta .tr-url { font-size: 56px; letter-spacing: 0.08em; }
+
+/* the poster: the title and the call to action straight on the golden footage */
+.tr-title.tr-light { justify-content: flex-start; padding-top: 120px; }
+.tr-title.tr-light h1 { color: #fff7e8; transform: rotate(-2deg); text-shadow: 0 2px 30px rgba(60, 30, 20, 0.55), 0 1px 3px rgba(60, 30, 20, 0.4); }
+.tr-cta.tr-light { justify-content: flex-end; padding: 0 0 70px; }
+.tr-cta.tr-light p { color: #fff7e8; text-shadow: 0 1px 14px rgba(60, 30, 20, 0.7), 0 1px 2px rgba(60, 30, 20, 0.5); }
+.tr-cta.tr-light .tr-url { color: #ffe2c2; }
+.tr-cta.tr-light .tr-play { font-size: 60px; }
+.tr-cta.tr-light .tr-url { margin-top: 20px; font-size: 40px; }

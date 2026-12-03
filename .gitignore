@@ -6,3 +6,8 @@ dist/
 *.log
 .wrangler/
 .dev.vars
+
+# trailer render output (frames are temporary; the controller decides about out/)
+trailer/frames/
+trailer/out/
+trailer/scout/

@@ -1,0 +1,22 @@
+/* DEV ONLY: trailer overrides. The game's own UI stays as it is, except that
+   the trailer drives its fades frame by frame (no wall-clock CSS transitions)
+   and hides the mute button. */
+body.trailer .pp-mute { display: none !important; }
+body.trailer .pp-layer, body.trailer .pp-map canvas { transition: none !important; }
+body.trailer .pp-hud, body.trailer .pp-prog, body.trailer .pp-map { opacity: var(--tr-ui, 0) !important; visibility: visible !important; }
+body.trailer .pp-map canvas { opacity: 0.92 !important; }
+body.trailer .pp-hint { display: none !important; }
+
+/* the HUD a touch larger than in the game so it reads on a phone (same elements, same style) */
+body.trailer[data-aspect="16x9"] .pp-prog { width: 600px; top: 34px; }
+body.trailer[data-aspect="16x9"] .pp-dist { font-size: 32px; }
+body.trailer[data-aspect="16x9"] .pp-hud { top: 26px; right: 40px; }
+body.trailer[data-aspect="16x9"] .pp-map { width: 250px; left: 30px; bottom: 30px; }
+
+/* vertical: the platform UI covers the top ~220 px and bottom ~380 px */
+body.trailer[data-aspect="9x16"] .pp-prog { top: 250px; width: 620px; }
+body.trailer[data-aspect="9x16"] .pp-hud { top: 290px; right: 60px; }
+body.trailer[data-aspect="9x16"] .pp-dist { font-size: 40px; }
+body.trailer[data-aspect="9x16"] .pp-map { bottom: 420px; left: 60px; width: 300px; }
+
+#cards { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
