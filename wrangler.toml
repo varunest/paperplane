@@ -12,6 +12,6 @@ dataset = "paperplane_events"
 # Non-secret settings for the stats endpoint. Fill these in after creating the
 # Cloudflare Access application for /stats (docs/hosting.md, step 4).
 [vars]
-ACCESS_TEAM_DOMAIN = ""
-ACCESS_AUD = ""
+ACCESS_TEAM_DOMAIN = "https://yellow-sound-8a5e.cloudflareaccess.com"
+ACCESS_AUD = "969cef3d9f484cbd48951dd1517b784f2852054bc6410e4d9ca2dfcf9f0f9c17"
 # Secrets (set with wrangler, never committed): CF_ACCOUNT_ID, CF_API_TOKEN
