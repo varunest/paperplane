@@ -2009,183 +2009,77 @@ export function* createDuckSteps(material, owner, { hen = false } = {}) {
  */
 export function createDog(material, owner) { return runSync(createDogSteps(material, owner)); }
 export function* createDogSteps(material, owner) {
-  const C = { hi: 0xe4be86, coat: 0xd2a46c, coat2: 0x9a7650, cream: 0xf0dcb8, grey: 0xb8aa98, ear: 0x8e6640, nose: 0x231b19, collar: 0xc8574a, tag: 0xf0c35a };
+  const C = { coat: 0xd49a5c, coat2: 0xbf8248, cream: 0xf3e0c2, ear: 0xa8693c, nose: 0x2a201c, collar: 0xc8574a, tag: 0xf0c35a, pad: 0x4a3530 };
+  const F = (g, w = 0.6, ru = 4, rv = 3) => detail(g, D.FUR, w, ru, rv);
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
-  const BODY = [[-0.335, 0], [-0.32, 0.06], [-0.27, 0.108], [-0.2, 0.128], [-0.1, 0.12], [0.0, 0.134], [0.1, 0.142], [0.18, 0.134], [0.24, 0.1], [0.27, 0]];
-  const trunk = bodyLathe(BODY, C.coat, {
-    seg: 40, sz: 0.95, pos: [0, 0.15, 0],
-    warp: (x, y, z) => [x, y < 0.04 ? 0.04 - (0.04 - y) * 0.18 : y, z],
-  });
-  paintFn(trunk, (x, y, z, c) => {
-    const n = Math.sin(x * 70 + z * 40) * Math.sin(z * 55 - x * 20);
-    mixTo(c, C.coat2, sstep(0.23, 0.28, y) * (0.6 + 0.3 * n));
-    mixTo(c, C.cream, Math.max(sstep(0.1, 0.05, y), sstep(0.16, 0.22, x) * sstep(0.2, 0.12, y)));
-  });
-  shag(trunk, { amp: 0.011, cell: 0.03, flow: [-1, -0.35, 0], stretch: 2.4, groove: C.coat2, crown: C.hi, seed: 3 });
-  const bp = [detail(trunk, D.FUR, 0.65, 5, 2)];
-  // a limb profile resampled densely so the fur clumps have vertices to sculpt
-  const dense = (prof, n = 14) => Array.from({ length: n + 1 }, (_, i) => {
-    const t = i / n;
-    let k = 0;
-    while (k < prof.length - 2 && t > prof[k + 1][0]) k++;
-    const [t0, r0] = prof[k], [t1, r1] = prof[k + 1];
-    return [t, r0 + (r1 - r0) * sstep(0, 1, (t - t0) / Math.max(1e-6, t1 - t0))];
-  });
-  const furry = (g, o = {}) => detail(shag(g, { amp: 0.007, cell: 0.022, flow: [-1, -0.4, 0], stretch: 2, groove: C.coat2, grooveK: 0.3, crown: C.hi, crownK: 0.15, ...o }), D.FUR, 0.6, 3, 2);
-  // haunches folded under, the hind feet tucked forward; front legs out, paws with toes
-  for (const sz of [1, -1]) {
-    bp.push(furry(ell([0.125, 0.1, 0.066], C.coat, [-0.19, 0.12, sz * 0.098], [0, 0, 0.3], 28), { amp: 0.009, cell: 0.026, seed: 5 }));
-    bp.push(furry(plimb([-0.25, 0.05, sz * 0.128], [-0.08, 0.032, sz * 0.15], dense([[0, 0.042], [0.6, 0.032], [1, 0.03]], 12), C.cream, 20), { groove: 0xc8ae88, crown: null, flow: [1, -0.5, 0] }));
-    bp.push(detail(ell([0.045, 0.026, 0.034], C.cream, [-0.06, 0.026, sz * 0.15], null, 14), D.FUR, 0.5, 2, 1));
-    bp.push(furry(plimb([0.14, 0.09, sz * 0.088], [0.4, 0.04, sz * 0.095], dense([[0, 0.056], [0.3, 0.045], [0.8, 0.036], [1, 0.035]], 16), C.cream, 24), { amp: 0.01, groove: 0xc2a47c, grooveK: 0.4, crown: null, flow: [0.3, -1, 0], cell: 0.018, seed: 9 }));
-    bp.push(detail(ell([0.048, 0.03, 0.043], C.cream, [0.43, 0.029, sz * 0.095], null, 16), D.FUR, 0.5, 2, 1));
-    for (let i = 0; i < 4; i++) {
-      const tz = sz * 0.095 + (i - 1.5) * 0.019;
-      bp.push(detail(ell([0.018, 0.017, 0.0115], C.cream, [0.47, 0.022, tz], null, 10), D.FUR, 0.5, 1, 1));
-      bp.push(ell([0.004, 0.003, 0.004], 0x4a3a32, [0.486, 0.012, tz], null, 6));   // a dark nail
-    }
-  }
-  yield;
-  // a ruff at the chest and feathering hanging under the forelegs
-  bp.push(furry(ell([0.07, 0.09, 0.12], C.cream, [0.215, 0.11, 0], [0, 0, -0.25], 28), { amp: 0.01, cell: 0.026, flow: [0.2, -1, 0], stretch: 2.6, groove: 0xc8ae88, crown: null, seed: 11 }));
-  for (const sz of [1, -1]) {
-    bp.push(furry(ell([0.13, 0.03, 0.035], C.cream, [0.27, 0.06, sz * 0.105], [0, 0, -0.18], 22), { amp: 0.008, cell: 0.02, flow: [-0.4, -1, 0], stretch: 2.4, groove: 0xc8ae88, crown: null, seed: 13 }));
-  }
-  yield;
-  // collar: the band, its stitching, a brass buckle
-  const collarRot = [0, Math.PI / 2, 0.5];
-  bp.push(torus(0.08, 0.019, C.collar, { pos: [0.27, 0.19, 0.01], rot: collarRot, tseg: 32, scale: [1, 1, 0.75] }));
-  for (const o of [-0.009, 0.009]) {
-    const st = new THREE.TorusGeometry(0.081, 0.0012, 3, 40);
-    st.scale(1, 1, 0.75); st.translate(0, 0, 0);
-    const pg = place(st, [0.27 + o * 0.45, 0.19 + o * 0.25, 0.01], collarRot);
-    bp.push(paint(pg, 0xf0d8c0));
-  }
-  bp.push(box([0.022, 0.03, 0.008], 0xc9a35c, [0.268, 0.155, 0.083], [0, 0.35, 0.5]));
-  bp.push(box([0.012, 0.02, 0.009], C.collar, [0.268, 0.155, 0.084], [0, 0.35, 0.5]));
-  yield;
-  // the neck between body and head
-  bp.push(furry(ell([0.11, 0.1, 0.1], C.coat, [0.25, 0.17, 0.0], null, 28), { amp: 0.009, cell: 0.026, seed: 15 }));
+  const bp = [
+    F(ell([0.32, 0.15, 0.18], C.coat, [0, 0.15, 0])),
+    F(ell([0.26, 0.09, 0.14], C.cream, [0.03, 0.09, 0.05])),
+    F(ell([0.15, 0.12, 0.13], C.coat, [-0.19, 0.13, 0.07])),
+    F(ell([0.09, 0.04, 0.055], C.cream, [-0.08, 0.035, 0.18])),
+    F(ell([0.2, 0.055, 0.14], C.coat2, [-0.02, 0.238, -0.03], [0, 0, 0.05]), 0.5),  // a darker saddle (under the letter)
+    F(limb([0.18, 0.07, 0.09], [0.43, 0.04, 0.1], 0.045, C.coat), 0.5, 3, 2),
+    F(limb([0.18, 0.07, -0.06], [0.43, 0.04, -0.05], 0.045, C.coat), 0.5, 3, 2),
+    ell([0.05, 0.03, 0.045], C.cream, [0.46, 0.03, 0.1]),
+    ell([0.05, 0.03, 0.045], C.cream, [0.46, 0.03, -0.05]),
+    torus(0.078, 0.022, C.collar, { pos: [0.27, 0.19, 0.01], rot: [0, Math.PI / 2, 0.5] }),
+    ell([0.012, 0.016, 0.01], 0xc9a35c, [0.275, 0.16, 0.083]),                              // collar buckle
+  ];
+  // toes on the front paws
+  for (const pz of [0.1, -0.05]) for (const dz of [-0.025, 0, 0.025]) bp.push(ell([0.018, 0.017, 0.015], C.cream, [0.5, 0.028, pz + dz]));
+  // fur tufts: a chest ruff, along the back, at the elbows and the hip
+  const tufts = [
+    [0.27, 0.06, 0.1, 0.4, C.cream], [0.25, 0.05, 0.05, 0.6, C.cream], [0.29, 0.07, -0.02, 0.3, C.cream],
+    [0.06, 0.25, 0.13, -0.3, C.coat], [-0.08, 0.25, 0.13, -0.5, C.coat2], [-0.2, 0.22, 0.15, -0.7, C.coat],
+    [0.17, 0.06, 0.14, 0.8, C.coat], [-0.28, 0.17, 0.16, -0.9, C.coat],
+  ];
+  for (const [x, y, z, rz, cc] of tufts) bp.push(F(ell([0.03, 0.012, 0.022], cc, [x, y, z], [0.3, 0.2, rz]), 0.7, 1, 1));
   body.add(makeMesh(bp, material, owner));
   yield;
-
-  // ---- head (resting on the paws)
   const head = new THREE.Group();
   head.position.set(0.3, 0.2, 0.02);
   head.rotation.order = 'YXZ';
   body.add(head);
-  const hp = [];
-  const skull = sculpt((x, y, z) => [0.08 + x * 0.1, -0.005 + y * 0.085 * (y > 0 ? 0.88 : 1), z * 0.09], 32, 24);
-  paint(skull, C.coat);
-  paintFn(skull, (x, y, z, c) => { mixTo(c, C.coat2, sstep(0.04, 0.075, y) * 0.5); mixTo(c, C.cream, sstep(0.12, 0.17, x) * sstep(0.02, -0.03, y)); });
-  hp.push(furry(skull, { amp: 0.006, cell: 0.02, flow: [-1, 0.2, 0], seed: 17 }));
-  const muzzle = sculpt((x, y, z) => {
-    const sq = 1 + 0.18 * (1 - Math.abs(y)) * (1 - Math.abs(z));   // a squarish terrier muzzle
-    return [0.188 + x * 0.084, -0.045 + y * 0.052 * sq, z * 0.058 * sq];
-  }, 28, 20);
-  paint(muzzle, C.cream);
-  paintFn(muzzle, (x, y, z, c) => mixTo(c, C.coat, sstep(-0.02, 0.0, y) * sstep(0.2, 0.14, x) * 0.6));
-  hp.push(furry(muzzle, { amp: 0.004, cell: 0.016, flow: [1, -0.6, 0], groove: 0xcdb48e, crown: null, seed: 19 }));
-  hp.push(detail(ell([0.05, 0.042, 0.052], C.coat, [0.13, -0.006, 0], null, 16), D.FUR, 0.5, 2, 2));   // the stop
-  hp.push(detail(ell([0.068, 0.022, 0.044], C.cream, [0.185, -0.09, 0], null, 16), D.FUR, 0.5, 2, 1));  // lower jaw
-  // nose: big and black, nostrils, a shine; the philtrum and the line of the mouth
-  const nose = sculpt((x, y, z) => [0.266 + x * 0.022 * (1 - 0.15 * Math.max(0, -y)), -0.03 + y * 0.019, z * 0.03 * (1 + 0.1 * y)], 22, 14);
-  hp.push(paint(nose, C.nose));
-  for (const sz of [1, -1]) hp.push(ell([0.004, 0.0032, 0.0065], 0x0a0606, [0.286, -0.033, sz * 0.009], [0, 0, -0.2], 8));
-  hp.push(ell([0.009, 0.004, 0.008], 0x6a5a56, [0.279, -0.017, 0.004], [0, 0, -0.4], 8));
-  hp.push(strand([[0.276, -0.048, 0], [0.272, -0.07, 0]], 0x3a2a24, { w: [0.003, 0.002], th: [0.002, 0.0015], seg: 3, radial: 4, up: [1, 0, 0] }));
-  for (const sz of [1, -1]) {
-    hp.push(strand([[0.268, -0.072, 0], [0.24, -0.078, sz * 0.036], [0.205, -0.078, sz * 0.05], [0.18, -0.074, sz * 0.054]], 0x3a2a24,
-      { w: [0.004, 0.003], th: [0.002, 0.002], seg: 8, radial: 4, up: [0, 0, sz] }));
-    for (let i = 0; i < 3; i++) hp.push(ell([0.0022, 0.0022, 0.0015], 0x6a4a3a, [0.23 + i * 0.012, -0.05 + (i % 2) * 0.006, sz * (0.05 - i * 0.004)], null, 6)); // whisker spots
-  }
-  yield;
-  // eyes: dark and glossy, under heavy lids that open as he wakes
-  const eyeC = [0.162, 0.002];
-  const lidPivots = [];
-  const lidGroups = [];
-  for (const sz of [1, -1]) {
-    const E = new THREE.Vector3(eyeC[0], eyeC[1], sz * 0.056);
-    const g = new THREE.Vector3(0.75, 0.05, sz * 0.66).normalize();
-    const qe = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(g.x, 0, g.z).normalize());
-    const ball = new THREE.SphereGeometry(0.0155, 20, 14);
-    paint(ball, 0x2a1810);
-    paintFn(ball, (x, y, z, c) => { const k = new THREE.Vector3(x, y, z).normalize().dot(g); mixTo(c, 0x6a4024, sstep(0.55, 0.8, k) * 0.6 * (1 - sstep(0.9, 0.97, k))); });
-    ball.translate(E.x, E.y, E.z);
-    hp.push(ball);
-    const hl = g.clone().add(new THREE.Vector3(-0.1, 0.45, 0)).normalize().multiplyScalar(0.0157);
-    hp.push(ell([0.0032, 0.0032, 0.0012], 0xffffff, [E.x + hl.x, E.y + hl.y, E.z + hl.z], null, 8));
-    // lower lid (static), the upper lid on its own pivot
-    const lo = new THREE.SphereGeometry(0.0172, 22, 5, 0, Math.PI * 2, 1.95, 0.8);
-    paint(lo, C.coat2);
-    lo.applyQuaternion(qe); lo.translate(E.x, E.y, E.z);
-    hp.push(lo);
-    const holder = new THREE.Group();
-    holder.position.copy(E);
-    holder.quaternion.copy(qe);
-    const pivot = new THREE.Group();
-    holder.add(pivot);
-    const lid = new THREE.SphereGeometry(0.0176, 24, 10, 0, Math.PI * 2, 0, 1.15);
-    paint(lid, C.coat);
-    const rr = 0.0176 * Math.sin(1.15), ry = 0.0176 * Math.cos(1.15);
-    pivot.add(makeMesh([lid, torus(rr, 0.0016, 0x2a1a14, { arc: Math.PI, pos: [0, ry, 0], rot: [Math.PI / 2, 0, 0], seg: 5, tseg: 18 })], material, owner));
-    lidPivots.push(pivot);
-    lidGroups.push(holder);
-    head.add(holder);
-    // bushy brows over the eyes
-    hp.push(furry(ell([0.026, 0.01, 0.027], C.coat, [0.168, 0.026, sz * 0.05], [sz * 0.25, sz * -0.5, -0.35], 18), { amp: 0.004, cell: 0.011, flow: [1, 0.2, sz * 0.4], groove: C.coat2, crown: C.cream, crownK: 0.4, seed: 21 }));
-  }
-  const lids = {
-    pivots: lidPivots,
-    /** 0 asleep (closed) .. 1 awake. */
-    set(k) { for (const pv of lidPivots) pv.rotation.x = 0.85 * (1 - THREE.MathUtils.clamp(k, 0, 1)); },
-  };
-  lids.set(0);
-  yield;
-  // beard and moustache: soft shaggy volumes hanging from the muzzle
-  const beard = sculpt((x, y, z) => [0.2 + x * 0.07, -0.088 + y * 0.032 * (y < 0 ? 1.5 : 1), z * 0.054], 28, 20);
-  paint(beard, C.cream);
-  hp.push(furry(beard, { amp: 0.007, cell: 0.016, flow: [0.2, -1, 0], stretch: 2.8, groove: 0xc8ae88, crown: null, seed: 23 }));
-  for (const sz of [1, -1]) {
-    hp.push(furry(ell([0.045, 0.026, 0.028], C.cream, [0.23, -0.05, sz * 0.042], [sz * 0.3, sz * 0.4, -0.3], 18), { amp: 0.005, cell: 0.013, flow: [0.4, -1, sz * 0.5], stretch: 2.5, groove: 0xc8ae88, crown: null, seed: 25 }));
-    hp.push(furry(ell([0.06, 0.04, 0.03], C.coat, [0.09, -0.035, sz * 0.07], [0, sz * 0.3, 0], 18), { amp: 0.006, cell: 0.016, flow: [-1, -0.6, 0], seed: 27 }));
-  }
-  const earShape = (sz) => {
-    // folded at the top, the flap falls forward over the side of the head, the tip toward the eye
-    const nrm = new THREE.Vector3();
-    const g = strand([[-0.004, 0.0, -sz * 0.008], [0.008, 0.012, sz * 0.012], [0.022, -0.002, sz * 0.03], [0.036, -0.036, sz * 0.036]], C.ear,
-      { w: [0.046, 0.03], th: [0.009, 0.006], seg: 12, radial: 10, up: (P, t) => nrm.set(0.15, 1 - 0.85 * t, sz * (0.3 + 0.9 * t)), prof: (t) => (0.8 + 0.3 * Math.sin(Math.PI * t)) * (1 - 0.6 * sstep(0.72, 1, t)), tip: 0x6e4a2e, tipFrom: 0.6 });
-    return furry(g, { amp: 0.002, cell: 0.01, flow: [0.4, -1, 0], groove: 0x6e4a2e, crown: null, seed: 29 });
-  };
-  const farEar = earShape(-1);
-  farEar.translate(0.06, 0.048, -0.072);
-  hp.push(farEar);
-  head.add(makeMesh(hp, material, owner));
-  yield;
+  head.add(makeMesh([
+    F(ell([0.12, 0.1, 0.11], C.coat, [0.1, -0.03, 0]), 0.5, 3, 2),
+    F(ell([0.075, 0.05, 0.06], C.cream, [0.2, -0.07, 0]), 0.4, 2, 1),
+    ell([0.06, 0.03, 0.03], C.cream, [0.12, 0.05, 0], [0, 0, 0.15]),                   // a blaze up the forehead
+    ell([0.022, 0.018, 0.024], C.nose, [0.27, -0.055, 0]),
+    ell([0.008, 0.005, 0.008], 0x5a4a44, [0.284, -0.048, 0.006]),                       // a shine on the nose
+    ell([0.02, 0.004, 0.006], 0x3a2a24, [0.16, 0.0, 0.08], [0, 0.6, 0.2]), // sleepy closed eyes
+    ell([0.02, 0.004, 0.006], 0x3a2a24, [0.16, 0.0, -0.08], [0, -0.6, 0.2]),
+    ell([0.012, 0.008, 0.008], C.cream, [0.155, 0.028, 0.072]),                         // eyebrow spots
+    ell([0.012, 0.008, 0.008], C.cream, [0.155, 0.028, -0.072]),
+    ...[0, 1, 2].map((i) => ell([0.003, 0.003, 0.003], 0x6a4a3a, [0.225 + i * 0.012, -0.06, 0.05 - i * 0.004])), // whisker dots
+    F(ell([0.05, 0.09, 0.022], C.ear, [0.06, -0.06, -0.1], [0.3, 0, 0]), 0.5, 2, 2),   // far ear
+    F(ell([0.03, 0.018, 0.03], C.coat, [0.02, -0.08, 0.09], [0, 0, 0.4]), 0.7, 1, 1),  // cheek tufts
+  ], material, owner));
   const ear = new THREE.Group();
-  ear.position.set(0.06, 0.048, 0.072);
+  ear.position.set(0.06, 0.03, 0.09);
   head.add(ear);
-  const ep = [earShape(1)];
-  ear.add(makeMesh(ep, material, owner));
-  // the tag hangs from the collar's ring and jingles when he lifts his head
+  ear.add(makeMesh([
+    F(ell([0.05, 0.09, 0.022], C.ear, [0, -0.08, 0.01], [-0.3, 0, 0]), 0.5, 2, 2),
+    ell([0.032, 0.06, 0.01], 0xc98d6a, [0.002, -0.07, -0.005], [-0.3, 0, 0]),           // inner ear
+  ], material, owner));
+  // the tag hangs from the collar and jingles when he lifts his head
   const tag = new THREE.Group();
   tag.position.set(0.25, 0.12, 0.1);
   body.add(tag);
   tag.add(makeMesh([
-    torus(0.009, 0.0022, 0xc9a35c, { pos: [0, 0.004, 0], rot: [0, Math.PI / 2, 0], tseg: 16 }),
     torus(0.007, 0.0018, 0xc9a35c, { pos: [0, -0.004, 0], rot: [0, Math.PI / 2, 0] }),
-    cyl(0.02, 0.02, 0.004, C.tag, { pos: [0, -0.026, 0], rot: [Math.PI / 2, 0, 0], seg: 24 }),
-    torus(0.02, 0.0018, 0xd8a840, { pos: [0, -0.026, 0], tseg: 28 }),
-    cyl(0.011, 0.011, 0.0046, 0xe0a23a, { pos: [0, -0.026, 0], rot: [Math.PI / 2, 0, 0], seg: 5 }), // a little star stamped on it
+    cyl(0.019, 0.019, 0.004, C.tag, { pos: [0, -0.024, 0], rot: [Math.PI / 2, 0, 0], seg: 16 }),
+    cyl(0.011, 0.011, 0.0045, 0xe0a23a, { pos: [0, -0.024, 0], rot: [Math.PI / 2, 0, 0], seg: 5 }), // a little star stamped on it
   ], material, owner));
-  // the tail: a carrot of wiry fur curled round onto the mat
   const tail = new THREE.Group();
   tail.position.set(-0.3, 0.14, 0.02);
   body.add(tail);
-  const tp = [furry(strand([[0.03, 0.01, 0], [-0.05, -0.03, 0.04], [-0.07, -0.09, 0.12], [-0.035, -0.118, 0.2]], C.coat,
-    { w: [0.07, 0.022], th: [0.064, 0.02], seg: 16, radial: 14, up: [0, 1, 0], tip: C.coat2, tipFrom: 0.6 }), { amp: 0.008, cell: 0.018, flow: [-0.3, -0.4, 1], stretch: 2.6, seed: 31 })];
-  tail.add(makeMesh(tp, material, owner));
-  return { root, body, head, ear, tail, tag, lids };
+  tail.add(makeMesh([
+    F(ell([0.06, 0.04, 0.04], C.coat, [-0.04, -0.02, 0.05])),
+    F(ell([0.06, 0.035, 0.035], C.coat, [-0.05, -0.06, 0.13])),
+    F(ell([0.05, 0.03, 0.03], C.cream, [-0.02, -0.09, 0.2])),
+    F(ell([0.03, 0.02, 0.03], C.cream, [-0.005, -0.1, 0.235], [0, 0.3, 0.3]), 0.8, 1, 1),  // the fluffy tip
+  ], material, owner));
+  return { root, body, head, ear, tail, tag };
 }

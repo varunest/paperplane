@@ -7,6 +7,7 @@ const FPS = 60;
 
 // ------------------------------------------------------------------ shots
 // Each factory takes the aspect ('16x9' | '9x16') and returns a shot.
+const FOLD = { out: 1.9, side: 0.8, up: 0.15, lookUp: 0.0, fov: 34, fovV: 50 };
 const S = {
   // HOOK: the letter bursts out of the open window past the camera, into the golden avenue
   hook: (A, dur = 2.6) => {
@@ -27,7 +28,19 @@ const S = {
   },
 
   // the window: he folds the last crease (the game's launch cinematic)
-  fold: (A, dur = 2.8) => launch({ name: 'fold', dur, from: 0.4, fov: A === '9x16' ? 78 : 58 }),
+  // seen from just outside the open window, so his face and the letter read
+  fold: (A, dur = 2.8) => launch({
+    name: 'fold', dur, from: 0.4, fov: A === '9x16' ? 78 : 58,
+    cam: (t, lt, engine) => {
+      const a = engine.world.apartmentAnchor();
+      const W = a.windowPos, F = a.facing.clone().setY(0).normalize();
+      const S = new THREE.Vector3().crossVectors(F, new THREE.Vector3(0, 1, 0)).normalize();
+      const k = smooth(t / dur), v = A === '9x16';
+      const pos = W.clone().addScaledVector(F, FOLD.out - 0.35 * k).addScaledVector(S, FOLD.side).add(new THREE.Vector3(0, FOLD.up, 0));
+      const look = W.clone().addScaledVector(F, -0.45).addScaledVector(S, -0.15).add(new THREE.Vector3(0, FOLD.lookUp, 0));
+      return { pos, look, fov: v ? FOLD.fovV : FOLD.fov };
+    },
+  }),
 
   // the throw: out of the window, the camera follows it into the chase framing
   throw: (A, dur = 2.2) => launch({ name: 'throw', dur, from: 3.75, fov: A === '9x16' ? 78 : 58 }),
@@ -100,7 +113,7 @@ const S = {
     cam: (t) => {
       const v = A === '9x16';
       const k = smooth(t / dur);
-      return { pos: [1176.4 - 0.6 * k, 1.75 - 0.2 * k, -1040.5 + 1.6 * k], look: [1175.9, 0.95, -1033.4], fov: v ? 62 : 42 };
+      return { pos: [1176.9 - 0.4 * k, 1.35 - 0.1 * k, -1037.6 + 0.9 * k], look: [1175.9, 0.95, -1033.4], fov: v ? 50 : 34 };
     },
     focus: [1176, 1, -1034],
   }),

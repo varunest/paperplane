@@ -74,7 +74,7 @@ flight path or `T.winds(x, z)` for nearby wind) help when changing shots.
 | # | shot | kind | what |
 |---|---|---|---|
 | 1 | hook | kin | the letter leaves the open window into the golden avenue (frame 1 is the hook) |
-| 2 | fold | launch | at the window he presses the last crease — *"He wrote it a hundred times."* |
+| 2 | fold | launch | the launch cinematic seen from just outside the open window: his face, the letter in his hands, the room behind — *"He wrote it a hundred times."* |
 | 3 | throw | launch | the throw, out of the window — *"Folded it once."* |
 | 4 | glide | play | handover: gliding down the avenue, weaving; HUD, journey bar and map fade in |
 | 5 | thermal | play | riding a street breeze into a corner thermal, pulling up and rising |
@@ -86,7 +86,7 @@ flight path or `T.winds(x, z)` for nearby wind) help when changing shots.
 | 11 | pigeon | vignette | the pigeon and the letter (wordless) |
 | 12 | ducks | vignette | the letter adrift on the pond, the ducks paddling over |
 | 13 | bluehour | kin | the café quarter at blue hour — *"Across the city, she has no idea."* |
-| 14 | her | kin | her on the bench under the lanterns |
+| 14 | her | kin | a slow medium push on her on the bench under the lanterns (her face and bag) |
 | 15 | approach | kin | the letter drifting toward her; cut before it lands |
 | 16 | end | paper | *"Paper Plane"*, then *"Play free in your browser"* + URL, held |
 

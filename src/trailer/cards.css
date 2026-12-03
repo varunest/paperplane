@@ -46,7 +46,7 @@
 .tr-cta .tr-url { margin-top: 30px; font-size: 54px; letter-spacing: 0.14em; color: rgb(var(--accent)); }
 
 /* vertical: bigger type, inside the safe area (top 220 px, bottom 380 px are platform UI) */
-body[data-aspect="9x16"] .tr-line { padding-bottom: 520px; }
+body[data-aspect="9x16"] .tr-line { padding-bottom: 400px; }
 body[data-aspect="9x16"] .tr-line.tr-high { padding: 300px 0 0; }
 body[data-aspect="9x16"] .tr-line p { font-size: 72px; max-width: 920px; text-wrap: balance; }
 body[data-aspect="9x16"] .tr-title h1 { font-size: 168px; transform: translateY(calc(var(--tr-y, 0) - 160px)) rotate(-2deg); }
