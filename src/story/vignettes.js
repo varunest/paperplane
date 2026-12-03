@@ -277,6 +277,10 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
       const lift = sampleTrack(LIFT, time);
       d.head.rotation.z = -lift + Math.sin(time * 2.2) * 0.012;
       d.head.rotation.y = sampleTrack(TURN, time);
+      // one eye peeks when the letter lands; both open as he lifts his head, then droop shut again
+      const peek = Math.sin(segment(time, 1.6, 2.0) * Math.PI) * 0.35;
+      const awake = smoother(segment(time, 2.05, 2.4)) * (1 - smoother(segment(time, 3.7, 4.3)));
+      d.lids?.set(Math.max(peek, awake * (1 - 0.15 * Math.sin(segment(time, 2.9, 3.05) * Math.PI))));
       // the tag swings when he lifts his head, and stirs with each breath
       const jingle = time > 2.1 ? Math.sin((time - 2.1) * 11) * 0.5 * Math.exp(-(time - 2.1) * 2.2) : 0;
       d.tag.rotation.z = jingle + Math.sin(time * 2.2) * 0.04 + lift * 0.6;

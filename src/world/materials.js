@@ -17,7 +17,7 @@
 // refreshed every frame) that the vertex shaders interpolate, so laundry,
 // flags, awnings and tree crowns all lean with the same air the plane feels.
 import {
-  MeshStandardMaterial, MeshBasicMaterial, Color, DoubleSide, AdditiveBlending,
+  MeshStandardMaterial, MeshBasicMaterial, MeshDepthMaterial, Color, DoubleSide, AdditiveBlending,
   Vector3, Vector4,
 } from 'three';
 import { WIN_Y0 } from './landmarks.js';
@@ -99,6 +99,70 @@ float ppNoise(vec2 p) {
 // NaN / Inf / absurd: the comparison is false for NaN even where isnan is optimised away
 bool ppBad(vec3 v) {
   return any(isnan(v)) || any(isinf(v)) || !(abs(v.x) + abs(v.y) + abs(v.z) < 1e4);
+}
+`;
+
+/**
+ * Foliage (aLeaf = (u, v, kind)). Kinds 1-5 are cards, each cut here into a
+ * dense cluster of small leaves (or blossoms): 1 plane (palmate lobes),
+ * 2 linden (broad heart), 3 spreading broadleaf (ovate), 4 cherry (five-petal
+ * blossoms, a few green leaves), 5 poplar (small, round). Kinds 11-15: a solid
+ * leafy shell (a crown's inside, a hedge) drawn with the same leaves, mapped
+ * from world position, nothing cut. 9: solid foliage, foliage lighting only.
+ * ppLeafAt returns (inside, per-leaf random, vein / centre shade, green leaf in blossom).
+ */
+export const LEAF_GLSL = `
+vec4 ppLeafAt(vec2 g, float kind, float N, bool disc) {
+  // the four cells round this point (leaves reach under a cell from their centre)
+  vec2 cell = floor(g - 0.5);
+  vec4 res = vec4(0.0, 0.0, 1.0, 0.0);
+  float top = -1.0;
+  for (int j = 0; j <= 1; j++) {
+    for (int i = 0; i <= 1; i++) {
+      vec2 c = cell + vec2(float(i), float(j));
+      vec4 h = fract(sin(vec4(dot(c, vec2(127.1, 311.7)), dot(c, vec2(269.5, 183.3)),
+                              dot(c, vec2(419.2, 371.9)), dot(c, vec2(91.7, 57.3))) + kind * 3.1) * 43758.5453);
+      vec2 ctr = c + 0.5 + (h.xy - 0.5) * 0.5;
+      // a card: leaves only inside a ragged disc, a few small gaps for the sky
+      if (disc && (length(ctr / N - 0.5) > 0.47 - h.w * 0.1 || h.w < 0.03)) continue;
+      if (h.y <= top) continue;
+      vec2 d = g - ctr;
+      float ang = h.z * 6.2832;
+      float ca = cos(ang), sa = sin(ang);
+      vec2 q = vec2(ca * d.x + sa * d.y, -sa * d.x + ca * d.y) / (0.95 + 0.3 * h.x);
+      float inside = 0.0, vein = 1.0, green = 0.0;
+      if (kind < 1.5) {
+        // plane: a palmate leaf, five pointed lobes round a short stalk
+        float th = atan(q.x, q.y), r = length(q);
+        float lob = 0.3 + 0.24 * pow(abs(cos(th * 2.5)), 2.5);
+        inside = step(r, lob) * step(-0.3, q.y);
+        vein = 0.9 + 0.1 * smoothstep(0.0, 0.25, abs(sin(th * 2.5)));
+      } else if (kind > 3.5 && kind < 4.5 && h.x > 0.15) {
+        // a blossom: five round petals and a deeper centre
+        float th = atan(q.x, q.y), r = length(q);
+        inside = step(r, 0.32 * (0.62 + 0.38 * pow(abs(cos(th * 2.5)), 0.5)));
+        vein = mix(0.75, 1.05, smoothstep(0.04, 0.11, r));
+      } else {
+        // an ovate leaf along +y: broad heart (linden), ovate, small round (poplar)
+        float W = kind < 2.5 ? 0.36 : kind < 3.5 ? 0.25 : kind < 4.5 ? 0.2 : 0.34;
+        float t = q.y + 0.48;
+        float w = W * pow(max(sin(3.1416 * clamp(t, 0.0, 1.0)), 0.0), kind < 2.5 ? 0.55 : 0.8);
+        if (kind < 2.5) w *= 1.0 + 0.3 * pow(1.0 - clamp(t, 0.0, 1.0), 3.0);
+        inside = step(0.0, t) * step(t, 1.0) * step(abs(q.x), w);
+        vein = 0.9 + 0.1 * smoothstep(0.0, 0.035, abs(q.x));
+        green = (kind > 3.5 && kind < 4.5) ? 1.0 : 0.0;
+      }
+      if (inside > 0.5) { res = vec4(1.0, h.y, vein, green); top = h.y; }
+    }
+  }
+  return res;
+}
+// leaves across a card: cells per card by kind (cards are ~1 m: leaves ~10-15 cm)
+float ppLeafN(float kind) { return kind < 1.5 ? 7.0 : kind < 2.5 ? 8.0 : kind < 3.5 ? 8.0 : kind < 4.5 ? 9.0 : 10.0; }
+vec4 ppLeaf(vec3 L) {
+  float kind = floor(L.z + 0.5);
+  float N = ppLeafN(kind);
+  return ppLeafAt(L.xy * N, kind, N, true);
 }
 `;
 
@@ -369,8 +433,12 @@ totalEmissiveRadiance += fEmit;`);
 ${BREEZE_GLSL}
 attribute vec4 aEmit;
 attribute vec2 aSway;   // (amount, phase): tree crowns, awning valances
-attribute float aPart;  // pedestrians: 1 bag, 2 umbrella, 3/4 legs
+attribute float aPart;  // pedestrians: 1 bag, 2 umbrella, 3/4 legs, 5 skin, 6 hair, 7 own colour, 8 legwear,
+                        // 9 long hair, 10 skirt, 11 scarf, 12 coat, 13 bun (see the vertex code)
 attribute vec4 aPed;    // per instance: (variant, phase, stride rate, -)
+attribute vec3 aLeaf;   // foliage: card uv and leaf kind (see LEAF_GLSL)
+varying vec3 vLeaf;
+varying vec3 vNW;
 varying vec4 vEmit;
 varying vec3 vPW;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -384,19 +452,56 @@ if (aSway.x > 0.0) {
   transformed.y -= aSway.x * push * 0.08;
 }
 if (aPart > 0.5) {
-  if (aPart > 2.5) {
+  // aPed.w: the walker's look, packed: skin (2 bits), hair colour (2), legwear (2), style (2), scarf (1)
+  float style = mod(floor(aPed.w / 64.0), 4.0);
+  bool show = true;
+  if (aPart > 2.5 && aPart < 4.5) {
     // legs swing about the hip
     float sgn = aPart < 3.5 ? 1.0 : -1.0;
     float a = sin(uTime * aPed.z + aPed.y) * sgn * 0.42 * step(0.01, aPed.z);
     float yy = transformed.y - 0.82;
     transformed.z += yy * sin(a);
     transformed.y = 0.82 + yy * cos(a);
-  } else if (abs(aPart - aPed.x) > 0.1) {
-    transformed *= 0.0; // this pedestrian does not carry it
+  } else if (aPart < 2.5) {
+    show = abs(aPart - aPed.x) < 0.1;                        // a bag or an umbrella: this one carries it?
+  } else if (aPart > 8.5 && aPart < 9.5) {
+    show = style > 0.5 && style < 2.5;                        // long hair
+  } else if (aPart > 9.5 && aPart < 10.5) {
+    show = style > 1.5 && style < 2.5;                        // a skirt
+  } else if (aPart > 10.5 && aPart < 11.5) {
+    show = mod(floor(aPed.w / 256.0), 2.0) > 0.5;             // a scarf
+  } else if (aPart > 11.5 && aPart < 12.5) {
+    show = style > 2.5;                                       // a long coat
+  } else if (aPart > 12.5 && aPart < 13.5) {
+    show = style > 2.5;                                       // a bun
   }
+  if (!show) transformed *= 0.0;
 }`)
+      .replace('#include <color_vertex>', `#include <color_vertex>
+#ifdef USE_INSTANCING_COLOR
+if (aPart > 2.5) {
+  // the instance colour dresses the top (and a coat); skin, hair, legwear and accents
+  // take their own tones from aPed.w, so a red jumper never tints a face
+  float c = aPed.w;
+  float sk = mod(c, 4.0), hc = mod(floor(c / 4.0), 4.0), lg = mod(floor(c / 16.0), 4.0);
+  vec3 SKIN[4] = vec3[4](vec3(0.9, 0.66, 0.53), vec3(0.72, 0.49, 0.36), vec3(0.5, 0.32, 0.22), vec3(0.28, 0.17, 0.11));
+  vec3 HAIR[4] = vec3[4](vec3(0.11, 0.06, 0.035), vec3(0.03, 0.028, 0.03), vec3(0.62, 0.46, 0.22), vec3(0.5, 0.48, 0.46));
+  vec3 LEGS[4] = vec3[4](vec3(0.08, 0.13, 0.27), vec3(0.06, 0.06, 0.07), vec3(0.2, 0.17, 0.12), vec3(0.05, 0.06, 0.13));
+  vec3 ACC[4] = vec3[4](vec3(0.62, 0.1, 0.08), vec3(0.75, 0.52, 0.1), vec3(0.08, 0.3, 0.24), vec3(0.85, 0.8, 0.7));
+  vec3 tone = vec3(-1.0);
+  if (aPart < 4.5 || (aPart > 7.5 && aPart < 8.5)) tone = LEGS[int(lg)];
+  else if (aPart > 9.5 && aPart < 10.5) tone = ACC[int(mod(hc + lg + 1.0, 4.0))] * 0.75;
+  else if (aPart < 5.5) tone = SKIN[int(sk)];
+  else if (aPart < 6.5 || (aPart > 8.5 && aPart < 9.5) || aPart > 12.5) tone = HAIR[int(hc)];
+  else if (aPart < 7.5) tone = vec3(1.0);
+  else if (aPart > 10.5 && aPart < 11.5) tone = ACC[int(mod(hc + sk, 4.0))];
+  if (tone.x >= 0.0) vColor.xyz = color.xyz * tone;
+}
+#endif`)
       .replace('#include <fog_vertex>', `#include <fog_vertex>
 vEmit = aEmit;
+vLeaf = aLeaf;
+vNW = normalize((modelMatrix * vec4(objectNormal, 0.0)).xyz);
 vPW = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
@@ -404,9 +509,61 @@ uniform float uLights;
 uniform float uTime;
 uniform vec3 uSky;
 uniform vec3 uSkyTop;
+varying vec3 vLeaf;
+varying vec3 vNW;
 varying vec4 vEmit;
-varying vec3 vPW;`)
+varying vec3 vPW;
+${LEAF_GLSL}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+float ppFol = step(0.5, vLeaf.z);
+float ppRnd = 0.5;
+float ppCut = step(0.5, vLeaf.z) * (step(vLeaf.z, 8.5) + step(10.5, vLeaf.z));
+if (vLeaf.z > 0.5 && vLeaf.z < 8.5) {
+  vec4 lf = ppLeaf(vLeaf);
+  if (lf.x < 0.5) discard;
+  // a card seen edge-on thins out (dithered by leaf) instead of showing a streak
+  vec3 fN = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
+  if (abs(dot(fN, normalize(vViewPosition))) < 0.06 + 0.28 * lf.y) discard;
+  ppRnd = lf.y;
+  vec3 c = lf.w > 0.5 ? vec3(0.13, 0.26, 0.07) : diffuseColor.rgb;
+  // gently dappled: each leaf its own value, a touch warmer or cooler, the odd early-autumn leaf
+  c *= (0.88 + 0.24 * lf.y) * lf.z;
+  c = mix(c, c * vec3(1.08, 1.05, 0.8), smoothstep(0.6, 1.0, lf.y) * 0.4);
+  if (lf.y > 0.994 && lf.w < 0.5 && floor(vLeaf.z + 0.5) != 4.0) c = vec3(0.55, 0.3, 0.06) * dot(c, vec3(1.2));
+  diffuseColor.rgb = c;
+} else if (vLeaf.z > 10.5) {
+  // a solid leafy shell: the same leaves mapped from the world position, dark between
+  float kind = floor(vLeaf.z + 0.5) - 10.0;
+  vec3 an = abs(vNW);
+  vec2 wp = an.x > an.y && an.x > an.z ? vPW.zy : (an.y > an.z ? vPW.xz : vPW.xy);
+  vec4 lf = ppLeafAt(wp * ppLeafN(kind) * 1.05, kind, 1.0, false);
+  ppRnd = lf.y;
+  diffuseColor.rgb *= lf.x > 0.5 ? (0.86 + 0.24 * lf.y) * lf.z : 0.64;
+}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+if (ppFol > 0.5 && (vLeaf.z < 8.5 || vLeaf.z > 10.5)) {
+  // each leaf tilts its own way: light breaks up over the crown
+  vec3 jt = fract(vec3(ppRnd * 17.3, ppRnd * 31.7, ppRnd * 47.1)) - 0.5;
+  normal = normalize(normal + jt * 0.7);
+}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+if (ppFol > 0.5) {
+  // foliage: a palette sky fill (crowns never go black at dusk) and light
+  // through the leaves where the sun is behind them, strongest at the rim
+  vec3 Vv = normalize(vViewPosition);
+  float cut = ppCut; // cut leaves glow through; a solid shell only takes the fill
+  // the fill takes the sky's brightness more than its hue: leaves stay green at blue hour
+  vec3 skyF = mix(uSkyTop, uSky, 0.35);
+  skyF = mix(vec3(dot(skyF, vec3(0.3, 0.5, 0.2))), skyF, 0.35);
+  totalEmissiveRadiance += diffuseColor.rgb * skyF * (0.09 + 0.12 * cut);
+#if NUM_DIR_LIGHTS > 0
+  float back = pow(clamp(dot(-Vv, directionalLights[0].direction), 0.0, 1.0), 3.0);
+  float rim = 1.0 - abs(dot(normal, Vv));
+  vec3 sunC = directionalLights[0].color;
+  sunC = mix(vec3(dot(sunC, vec3(0.3, 0.5, 0.2))), sunC, 0.6);
+  totalEmissiveRadiance += diffuseColor.rgb * sunC * back * (0.25 + 0.75 * rim) * 0.4 * cut;
+#endif
+}
 if (vEmit.a < 1.5) {
   totalEmissiveRadiance += vEmit.rgb * mix(1.0, 0.12 + uLights * 2.6, vEmit.a);
 } else if (vEmit.a > 2.5) {
@@ -426,7 +583,28 @@ if (vEmit.a < 1.5) {
     + vec3(1.0, 0.72, 0.42) * uLights * vEmit.r * (0.6 + 0.6 * fres);
 }`);
   };
-  props.customProgramCacheKey = () => 'pp-props-3';
+  props.customProgramCacheKey = () => 'pp-props-6';
+  // shadows from foliage cards follow the cut leaves, not the cards: a depth
+  // material with the same cut, put on any props mesh that carries cards
+  const leafDepth = new MeshDepthMaterial();
+  leafDepth.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+attribute vec3 aLeaf;
+varying vec3 vLeaf;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+vLeaf = aLeaf;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vLeaf;
+${LEAF_GLSL}`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+if (vLeaf.z > 0.5 && vLeaf.z < 8.5 && ppLeaf(vLeaf).x < 0.5) discard;`);
+  };
+  leafDepth.customProgramCacheKey = () => 'pp-leaf-depth-2';
+  props.onBeforeRender = (renderer, scene, camera, geometry, object) => {
+    if (object.customDepthMaterial === undefined && geometry.attributes.aLeaf) object.customDepthMaterial = leafDepth;
+  };
 
   // ----------------------------------------------------------------- cloth
   const cloth = new MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: DoubleSide });

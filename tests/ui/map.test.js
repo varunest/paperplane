@@ -154,31 +154,120 @@ describe('corners and colours', () => {
   });
 });
 
-describe('the way toward her follows the streets (M2)', async () => {
-  const { routePoint } = await import('../../src/ui/mapCore.js');
-  const { pathPoint, guideCorners } = await import('../../src/core/path.js');
-  const { gridCell } = await import('../../src/world/grid.js');
-  it('on straights it is the guide; on a corner it runs the two street legs via the intersection, never across a block', () => {
-    const o = { x: 0, z: 0 };
-    routePoint(100, o);
-    const p = pathPoint(100);
-    expect(o.x).toBeCloseTo(p.x); expect(o.z).toBeCloseTo(p.z);
-    const corners = guideCorners(2000).filter((c) => c.s1 < 2000);
-    expect(corners.length).toBeGreaterThanOrEqual(3);
-    for (const c of corners) {
-      // continuous at both ends of the arc
-      routePoint(c.s0, o); const a = pathPoint(c.s0);
-      expect(Math.hypot(o.x - a.x, o.z - a.z)).toBeLessThan(0.5);
-      routePoint(c.s1 - 1e-6, o); const b = pathPoint(c.s1);
-      expect(Math.hypot(o.x - b.x, o.z - b.z)).toBeLessThan(0.5);
-      let arcInBlock = 0;
-      for (let s = c.s0; s <= c.s1; s += 3) {
-        routePoint(s, o);
-        expect(gridCell(o.x, o.z).kind, `s ${s.toFixed(0)}`).not.toBe('block');
-        const g = pathPoint(s);
-        if (gridCell(g.x, g.z).kind === 'block') arcInBlock++;
-      }
-      expect(arcInBlock).toBeGreaterThan(0); // the arc itself does cut a block
+describe('the wind layer (R3: the air instead of a route)', async () => {
+  const core = await import('../../src/ui/mapCore.js');
+  const { selectWinds, windEmphasis, windDistance, polyLength, polyAt, WIND_MAP } = core;
+  const { Vector3 } = await import('three');
+  const { generateTile } = await import('../../src/world/tiles.js');
+  const { tileOf } = await import('../../src/world/grid.js');
+  const V = (x, z, y = 12) => new Vector3(x, y, z);
+  const stream = (pts, strength = 1) => ({ type: 'stream', points: pts.map(([x, z]) => V(x, z)), radius: 8, strength });
+  const thermal = (x, z, strength = 1.8) => ({ type: 'thermal', center: V(x, z, 0), radius: 9, top: 40, strength });
+
+  it('the route line is gone: no routePoint in the map core', () => {
+    expect(core.routePoint).toBeUndefined();
+  });
+
+  it('measures streams along their polylines (including a turned one)', () => {
+    const P = stream([[0, 0], [0, -100], [40, -100]]).points;
+    expect(polyLength(P)).toBeCloseTo(140);
+    const o = polyAt(P, 120, {});
+    expect(o.x).toBeCloseTo(20); expect(o.z).toBeCloseTo(-100);
+    expect(o.dx).toBeCloseTo(1); expect(o.dz).toBeCloseTo(0);
+    const s = polyAt(P, 30, {});
+    expect(s.z).toBeCloseTo(-30); expect(s.dz).toBeCloseTo(-1);
+    expect(windDistance(stream([[0, 0], [0, -100], [40, -100]]), 30, -80)).toBeCloseTo(20);
+    expect(windDistance(thermal(3, 4), 0, 0)).toBeCloseTo(5);
+  });
+
+  it('shows only sources reaching into the view, fading with distance', () => {
+    const span = 340;
+    const near = thermal(10, -20), mid = thermal(0, -150), edge = thermal(0, -235), out = thermal(0, -400);
+    const sideStream = stream([[-300, -10], [-300, -200]]);       // 300 m off to the side: out of view
+    const longStream = stream([[0, 600], [0, -600]]);             // passes right under the plane
+    const picks = [];
+    const n = selectWinds([near, mid, edge, out, sideStream, longStream], 0, 0, span, picks);
+    const got = new Map(picks.slice(0, n).map((p) => [p.w, p]));
+    expect(got.has(out)).toBe(false);
+    expect(got.has(sideStream)).toBe(false);
+    expect(got.get(near).a).toBeCloseTo(1);
+    expect(got.get(longStream).a).toBeCloseTo(1);
+    expect(got.get(mid).a).toBeLessThan(got.get(near).a);
+    expect(got.get(edge).a).toBeLessThan(got.get(mid).a);
+    expect(got.get(edge).a).toBeGreaterThanOrEqual(WIND_MAP.faint - 1e-9);
+  });
+
+  it('emphasises strong sources, keeps the strongest when crowded, and reuses its records', () => {
+    expect(windEmphasis(thermal(0, 0, 2.2))).toBe(1);
+    expect(windEmphasis(thermal(0, 0, 1.0))).toBeLessThan(windEmphasis(thermal(0, 0, 1.8)));
+    expect(windEmphasis({ type: 'downdraft', strength: 0.05 })).toBeGreaterThanOrEqual(0.35);
+    const many = [];
+    for (let k = 0; k < WIND_MAP.max + 20; k++) many.push(thermal((k % 10) * 8, -Math.floor(k / 10) * 8, 0.8));
+    const strong = thermal(20, 20, 2.2);
+    many.push(strong);
+    // crowded with streams too: the overall budget holds, thermals within theirs
+    for (let k = 0; k < 20; k++) many.push(stream([[k * 3 - 60, 50], [k * 3 - 60, -50]], 0.9));
+    const picks = [];
+    const n = selectWinds(many, 0, 0, 340, picks);
+    expect(n).toBe(20 + WIND_MAP.maxThermals);
+    const records = new Set(picks);
+    selectWinds(many, 0, 0, 340, picks);
+    for (const r of picks) expect(records.has(r)).toBe(true); // no new records once warm
+    for (let k = 0; k < 40; k++) many.push(stream([[k * 3 - 60, 60], [k * 3 - 60, -60]], 1));
+    expect(selectWinds(many, 0, 0, 340, [])).toBe(WIND_MAP.max);
+    const shown = picks.slice(0, n);
+    expect(shown.filter((p) => p.w.type === 'thermal').length).toBe(WIND_MAP.maxThermals);
+    expect(shown[0].w).toBe(strong); // the most telling first
+    // a roof's thermal yields to a street's of the same strength
+    const roof = { ...thermal(5, 5, 1.6), kind: 'roof' }, street = { ...thermal(6, 6, 1.6), kind: 'street' };
+    const p2 = [];
+    selectWinds([roof, street], 0, 0, 340, p2);
+    expect(p2[0].w).toBe(street);
+    expect(selectWinds(null, 0, 0, 340, picks)).toBe(0);
+  });
+
+  it('around the window the real winds include the teaching thermal and street streams', () => {
+    const winds = [];
+    for (const [x, z] of [[0, 0], [0, -160], [160, -160], [-160, -160], [160, 0], [-160, 0]]) {
+      const t = tileOf(x, z);
+      winds.push(...generateTile(t.I, t.J).winds);
     }
+    const picks = [];
+    const n = selectWinds(winds, 0, -15.5, 340, picks);
+    const types = new Set(picks.slice(0, n).map((p) => p.w.type));
+    expect(types.has('thermal')).toBe(true);
+    expect(types.has('stream')).toBe(true);
+    expect(picks.slice(0, n).some((p) => p.w.kind === 'teach')).toBe(true);
+    for (const p of picks.slice(0, n)) {
+      expect(p.a).toBeGreaterThan(0); expect(p.a).toBeLessThanOrEqual(1);
+      expect(p.e).toBeGreaterThan(0); expect(p.e).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('has ink for the air that drifts from golden to blue hour', () => {
+    const g = core.inkColors(0), b = core.inkColors(1);
+    for (const k of ['wind', 'lift', 'sink']) { expect(g[k]).toHaveLength(3); expect(b[k]).not.toEqual(g[k]); }
+    expect(g.lift[0]).toBeGreaterThan(g.lift[2]); // lift is warm
+    expect(g.wind[2]).toBeGreaterThan(g.wind[0]); // the moving air is a cool ink
+  });
+});
+
+describe('the map reads at every time of day (R3)', async () => {
+  const { quietFor, mapOpacity, inkColors } = await import('../../src/ui/mapCore.js');
+  it('the quiet sheet is as before by day and more opaque at blue hour; bright stays bright', () => {
+    expect(quietFor(0)).toBeCloseTo(MAP.quiet);
+    expect(quietFor(1)).toBeCloseTo(MAP.quietNight);
+    expect(MAP.quietNight).toBeGreaterThanOrEqual(0.55);
+    expect(mapOpacity(MAP.quiet, 0)).toBeCloseTo(MAP.quiet);
+    expect(mapOpacity(MAP.quiet, 1)).toBeCloseTo(MAP.quietNight);
+    for (const p of [0, 0.5, 1]) expect(mapOpacity(MAP.bright, p)).toBeCloseTo(MAP.bright);
+    expect(mapOpacity((MAP.quiet + MAP.bright) / 2, 1)).toBeGreaterThan(MAP.quietNight);
+  });
+  it('the paper stays light at night and the air ink stays dark against it', () => {
+    const b = inkColors(1);
+    const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    expect(lum(b.paper)).toBeGreaterThan(220);
+    expect(lum(b.paper) - lum(b.wind)).toBeGreaterThan(170);
+    expect(lum(b.paper) - lum(b.lift)).toBeGreaterThan(90);
   });
 });

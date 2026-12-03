@@ -19,6 +19,7 @@ import { breezeAt } from '../core/breeze.js';
 import { lin, shade, mixRGB } from './builder.js';
 import * as Districts from './districts.js';
 import { APT, WIN_Y0 } from './landmarks.js';
+import { boxPlants, plant, pottedPlant, leaf, buildTree } from './flora.js';
 
 const STYLE = Districts.STYLE ?? { PUNCHED: 0, SHUTTERED: 1, GLASS: 2, SHOP: 3 };
 
@@ -349,7 +350,7 @@ function* streetFace(b, t, fc, primary, spec, F, P, C, r, wallRGB, trimRGB, bayT
     for (let k = 1; k < floorsHere; k++) {
       const ySill = base + (k + WIN_Y0) * fh;
       if (ySill + 0.5 > t.y1) break;
-      if (k % 2 === 0) yield; // a long face is split by floor bands
+      if (k > 1) yield; // a long face is split by floors (flower boxes are rich)
       for (let i = 0; i < nb; i++) {
         if (apt && k === APT.openFloor && i === APT.openBay) continue;
         if (feBay(i)) continue;
@@ -361,15 +362,14 @@ function* streetFace(b, t, fc, primary, spec, F, P, C, r, wallRGB, trimRGB, bayT
           const boxRGB = mixRGB(POT, trimRGB, r() * 0.5);
           P.color(boxRGB);
           boxAt(o, 0.22, winW / 2, 0.15, ySill - 0.3, ySill - 0.08);
-          // a soft mound of leaves, studded with flowers in one or two colours (coloured facets: no extra geometry)
+          P.color(shade(boxRGB, 1.15));
+          boxAt(o, 0.22, winW / 2 + 0.015, 0.165, ySill - 0.11, ySill - 0.075); // its lip
+          // leafy mounds, trailing leaves and blossoms in one or two colours (flora.js)
           const fa = FLOWERS[Math.floor(r() * FLOWERS.length)], fb = r() < 0.5 ? fa : FLOWERS[Math.floor(r() * FLOWERS.length)];
-          const leaf = shade(GREEN[Math.floor(r() * 4)], 1.15);
+          const leafRGB = shade(GREEN[Math.floor(r() * 4)], 1.15);
           const [x, z] = pos(o, 0.22);
-          const along = winW / 2 * 0.95, across = 0.18; // blob radii are world-axis aligned
-          const alongX = Math.abs(ex) > Math.abs(ez);
-          P.color(leaf);
-          P.blob(x, ySill - 0.01, z, alongX ? along : across, 0.2, alongX ? across : along, 0, 0.16, b.seed + k * 31 + i * 7,
-            (h, rr) => (h > 0.02 && rr() < 0.55 ? (rr() < 0.5 ? fa : fb) : shade(leaf, 0.85 + rr() * 0.3)), true);
+          boxPlants(P, x, ySill - 0.09, z, ex, ez, nx, nz, winW / 2 * 0.92, (b.seed + k * 31 + i * 7) >>> 0, fa, fb, spec.lod || k > 1 ? 1 : 0, // full detail on the low floors only
+            [leafRGB, shade(leafRGB, 0.85), GREEN[3], GREEN[1]]);
         } else if (k <= 6 && r() < 0.045) {
           // a window AC unit
           P.color(shade(METAL, 0.95 + r() * 0.15));
@@ -471,9 +471,12 @@ function shopfront(b, fc, primary, P, C, r, len, base, fh, trimRGB) {
   if (r() < 0.7) {
     for (const s of [-1, 1]) {
       const [x, z] = pos(dO + s * 0.95, 0.4);
-      P.color(POT); P.cyl(x, 0, z, 0.2, 0.25, 0.45, 6);
-      P.color(GREEN[Math.floor(r() * 4)]);
-      P.blob(x, 0.85, z, 0.32, 0.45, 0.32, 0, 0.25, b.seed + s * 3 + 1);
+      const g = GREEN[Math.floor(r() * 4)];
+      // a tall pot with a clipped ball on a little trunk
+      P.color(POT); P.cyl(x, 0, z, 0.2, 0.25, 0.45, 9);
+      P.color(shade(POT, 1.12)); P.cyl(x, 0.43, z, 0.27, 0.27, 0.05, 9);
+      P.color(lin(0x5a3e2c)); P.cyl(x, 0.48, z, 0.025, 0.02, 0.25, 4, false);
+      plant(P, x, 0.48, z, { r: 0.32, h: 0.38, shape: 'ball', greens: [g, shade(g, 0.85), GREEN[3]], seed: (b.seed + s * 3 + 1) >>> 0, sway: 0.04 });
     }
   }
   if (r() < 0.5) {
@@ -535,7 +538,7 @@ function* balconies(b, t, fc, nb, bay, at, floorsHere, feBay, P, C, r, trimRGB) 
   for (let i = 0; i < nb; i++) pattern.push(r() < 0.45);
   for (let k = 1; k < floorsHere; k++) {
     if ((base + (k + 1) * fh) > t.y1 - 0.2) break;
-    if (k % 2 === 0) yield;
+    if (k > 1) yield; // one floor of balconies (potted plants) per step
     for (let i = 0; i < nb; i++) {
       const on = stack ? pattern[i] && (k % 2 === 1 || nb < 4) : r() < 0.3;
       const o = at(i);
@@ -546,10 +549,9 @@ function* balconies(b, t, fc, nb, bay, at, floorsHere, feBay, P, C, r, trimRGB) 
         const y = base + (k + 0.22) * fh - 0.05;
         P.color(lin(0x9a5a3c));
         P.box(fx + ex * o + nx * 0.2, fz + ez * o + nz * 0.2, ex, ez, bay * 0.28, 0.18, y - 0.25, y, null);
-        for (let q = 0; q < 3; q++) {
-          P.color(q === 1 ? FLOWERS[Math.floor(r() * FLOWERS.length)] : GREEN[Math.floor(r() * 4)]);
-          P.blob(fx + ex * (o + (q - 1) * bay * 0.18) + nx * 0.22, y + 0.12, fz + ez * (o + (q - 1) * bay * 0.18) + nz * 0.22, 0.24, 0.2, 0.2, 0, 0.25, b.seed + k * 31 + i * 7 + q);
-        }
+        const cols = [0, 1, 2].map((q) => (q === 1 ? FLOWERS[Math.floor(r() * FLOWERS.length)] : GREEN[Math.floor(r() * 4)]));
+        boxPlants(P, fx + ex * o + nx * 0.22, y - 0.02, fz + ez * o + nz * 0.22, ex, ez, nx, nz, bay * 0.26, (b.seed + k * 31 + i * 7) >>> 0,
+          cols[1], cols[1], k > 1 ? 1 : 0, [cols[0], cols[2], GREEN[1]]);
         continue;
       }
       if (!on || feBay(i)) continue;
@@ -575,16 +577,14 @@ function* balconies(b, t, fc, nb, bay, at, floorsHere, feBay, P, C, r, trimRGB) 
       for (let q = 0; q < np; q++) {
         const oo = o + (r() - 0.5) * w * 0.8;
         const px = fx + ex * oo + nx * (depth - 0.3), pz = fz + ez * oo + nz * (depth - 0.3);
-        P.color(POT); P.cyl(px, y + 0.02, pz, 0.15, 0.2, 0.35, 5);
         const flower = r() < 0.4;
-        P.color(GREEN[Math.floor(r() * 4)]);
-        P.swayK = 0.05; P.s = [0, r() * 6.28];
-        const leafFn = flower ? ((h, rr) => (rr() < 0.35 ? FLOWERS[Math.floor(rr() * FLOWERS.length)] : shade(GREEN[1], 1.1)))
-          : ((h, rr) => shade(GREEN[Math.floor(rr() * 4)], 0.95 + 0.5 * Math.max(0, h * 3)));
+        const g = GREEN[Math.floor(r() * 4)];
+        P.s = [0, r() * 6.28];
         const sd = b.seed + k * 13 + i * 5 + q;
-        P.blob(px, y + 0.62, pz, 0.3, 0.3, 0.3, 0, 0.25, sd, leafFn, true);
-        P.blob(px + ex * 0.12, y + 0.86, pz + ez * 0.12, 0.23, 0.25, 0.23, 0, 0.25, sd + 1, leafFn, true);
-        P.swayK = 0;
+        pottedPlant(P, px, y + 0.02, pz, { r: 0.18, h: 0.35, col: POT }, {
+          r: 0.32, h: 0.5, greens: [g, shade(g, 0.85), GREEN[1], GREEN[3]], blooms: flower ? FLOWERS : null, flowers: 5,
+          seed: sd >>> 0, sway: 0.05, shape: sd % 3 === 0 ? 'spiky' : 'mound', lod: k > 1 ? 1 : 0,
+        });
       }
       if (r() < 0.2) {
         // ivy trailing over the rail: small clumps spilling down the front
@@ -592,8 +592,16 @@ function* balconies(b, t, fc, nb, bay, at, floorsHere, feBay, P, C, r, trimRGB) 
         for (let q = 0; q < 5; q++) {
           const oo = io + (r() - 0.5) * 0.35;
           const vx = fx + ex * oo + nx * (depth + 0.06), vz = fz + ez * oo + nz * (depth + 0.06);
-          P.color(shade(GREEN[q % 2 ? 3 : 0], 0.9 + r() * 0.3));
-          P.blob(vx, y + 0.95 - q * 0.2, vz, 0.13, 0.14, 0.13, 0, 0.3, b.seed + k * 7 + i + q, null, true);
+          const g = shade(GREEN[q % 2 ? 3 : 0], 0.9 + r() * 0.3);
+          P.color(g);
+          P.clump(vx, y + 0.95 - q * 0.2, vz, 0.1, 0.11, 0.1, 0, 0.3, b.seed + k * 7 + i + q, null, null);
+          // ivy leaves hanging off the clump
+          for (let m = 0; m < 3; m++) {
+            const a = m * 2.1 + q;
+            P.color(shade(g, 0.9 + m * 0.1));
+            leaf(P, [vx + ex * Math.cos(a) * 0.06, y + 0.95 - q * 0.2, vz + ez * Math.cos(a) * 0.06],
+              [nx * 0.5 + ex * Math.cos(a) * 0.5, -0.7, nz * 0.5 + ez * Math.cos(a) * 0.5], [nx, 0.2, nz], 0.13, 0.06, 0.03);
+          }
         }
       }
       // laundry: a towel over the rail, or a little line across the balcony
@@ -885,22 +893,44 @@ function roofGarden(b, t, roofY, pt, spot, near, P, rr, R) {
     const [x, z] = pt(s[0], s[1]);
     P.color(lin(0x7a5a44));
     P.box(x, z, b.ax, b.az, 0.8, 0.4, roofY, roofY + 0.45, null);
-    P.color(GREEN[k % 4]);
-    P.swayK = near ? 0.06 : 0; P.s = [0, k * 1.3];
-    const gx = Math.abs(b.ax) > Math.abs(b.az);
-    P.blob(x, roofY + 0.8, z, gx ? 0.85 : 0.45, 0.5, gx ? 0.45 : 0.85, 0, 0.25, (R.seed ?? 1) + k, (h, q) => (q() < 0.25 ? FLOWERS[Math.floor(q() * FLOWERS.length)] : GREEN[Math.floor(q() * 4)]), true);
-    P.swayK = 0;
+    P.s = [0, k * 1.3];
+    if (near) {
+      // a timber raised bed: plank lines, a cap, plants with flowers and herbs
+      P.color(lin(0x6a4c38));
+      for (const yy of [0.15, 0.3]) P.box(x, z, b.ax, b.az, 0.805, 0.405, roofY + yy, roofY + yy + 0.02, null);
+      P.color(lin(0x8a6a50));
+      P.box(x, z, b.ax, b.az, 0.84, 0.44, roofY + 0.45, roofY + 0.49, null);
+      P.color(lin(0x3a2c22));
+      P.box(x, z, b.ax, b.az, 0.76, 0.36, roofY + 0.49, roofY + 0.5, null);
+      for (let q = 0; q < 3; q++) {
+        const o = (q - 1) * 0.5;
+        const spiky = (k + q) % 3 === 2;
+        plant(P, x + b.ax * o, roofY + 0.5, z + b.az * o, {
+          r: 0.32, h: spiky ? 0.55 : 0.42, blooms: spiky ? null : FLOWERS, flowers: 4, seed: ((R.seed ?? 1) + k * 3 + q) >>> 0,
+          sway: 0.06, shape: spiky ? 'spiky' : 'mound', greens: [GREEN[(k + q) % 4], GREEN[(k + q + 1) % 4], GREEN[3]],
+        });
+      }
+    } else {
+      P.color(GREEN[k % 4]);
+      const gx = Math.abs(b.ax) > Math.abs(b.az);
+      P.blob(x, roofY + 0.8, z, gx ? 0.85 : 0.45, 0.5, gx ? 0.45 : 0.85, 0, 0.25, (R.seed ?? 1) + k, (h, q) => (q() < 0.25 ? FLOWERS[Math.floor(q() * FLOWERS.length)] : GREEN[Math.floor(q() * 4)]), true);
+    }
   }
   if (rr() < 0.6) {
     const s = spot(1.1, 1.1, 0.4);
     if (s) {
       const [x, z] = pt(s[0], s[1]);
-      P.color(POT); P.cyl(x, roofY, z, 0.5, 0.6, 0.6, 7);
-      P.color(lin(0x6a4a34)); P.cyl(x, roofY + 0.6, z, 0.1, 0.08, 1.2, 5);
-      P.color(GREEN[1]);
-      P.swayK = near ? 0.12 : 0; P.s = [0, 2.1];
-      P.blob(x, roofY + 2.2, z, 1.1, 1.0, 1.1, 1, 0.22, (R.seed ?? 1) + 99);
-      P.swayK = 0;
+      P.color(POT); P.cyl(x, roofY, z, 0.5, 0.6, 0.6, near ? 12 : 7);
+      if (near) { P.color(shade(POT, 1.12)); P.cyl(x, roofY + 0.56, z, 0.64, 0.64, 0.08, 12); }
+      P.s = [0, 2.1];
+      if (near) {
+        // a little tree in its tub: a real (small) crown
+        buildTree(P, { x, y: roofY + 0.6, z, h: 2.6, r: 1.1, kind: 'round', seed: ((R.seed ?? 1) * 7 + 99) & 0xffff }, 0, { lite: true });
+      } else {
+        P.color(lin(0x6a4a34)); P.cyl(x, roofY + 0.6, z, 0.1, 0.08, 1.2, 5);
+        P.color(GREEN[1]);
+        P.blob(x, roofY + 2.2, z, 1.1, 1.0, 1.1, 1, 0.22, (R.seed ?? 1) + 99);
+      }
     }
   }
   if (near) {

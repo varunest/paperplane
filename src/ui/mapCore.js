@@ -5,20 +5,22 @@
 //   createVisibility the quiet / bright opacity logic (corner near, off course, band edge)
 //   extractArea     deterministic ink geometry (blocks, park, river, bridges) around a point
 //   nextCornerAhead distance along the guide to the next corner (no allocations)
-//   routePoint      the way toward her at guide s, along the streets (corners via their intersection)
+//   selectWinds     the wind sources worth inking on the map now (in view, faded by distance, emphasis)
+//   polyLength/polyAt  arc length along a stream's polyline
 //   inkColors       palette progress -> ink / paper / wash colours (golden -> blue hour)
 //
 // Heading convention (matches core/path.js and flight/physics.js): radians from
 // -Z toward +X; forward = (sin h, -cos h), right = (cos h, sin h).
 import { CORRIDOR_HALF_WIDTH, HER_DISTANCE } from '../core/config.js';
-import { guideCorners, projectToPath, pathPoint } from '../core/path.js';
+import { guideCorners, projectToPath } from '../core/path.js';
 import { PX, PZ, HS, Z0, blockRect, zStreetX } from '../world/grid.js';
 import { RIVER, PLAZA, FOUNTAIN, POND, BRIDGE, districtIdAt } from '../world/districts.js';
 
 export const MAP = {
   span: 340,            // m across the map, cruising
   spanCorner: 400,      // m across when a corner is near
-  quiet: 0.35,          // opacity on course
+  quiet: 0.35,          // opacity on course (golden hour)
+  quietNight: 0.68,     // ... at blue hour: the paper must read over the night city
   bright: 0.9,          // opacity when it has something to say
   riseTime: 0.6,        // s to brighten
   fallTime: 1.4,        // s to fade back
@@ -99,6 +101,25 @@ export function createVisibility(opts = {}) {
   return v;
 }
 
+/** 0 golden hour .. 1 blue hour, eased (the colours' own blend). */
+export function duskOf(p) {
+  const t = Math.min(1, Math.max(0, Number.isFinite(p) ? p : 0));
+  return t * t * (3 - 2 * t);
+}
+/** The quiet opacity for palette progress p: MAP.quiet by day, rising to MAP.quietNight at blue hour. */
+export function quietFor(p) {
+  return MAP.quiet + (MAP.quietNight - MAP.quiet) * duskOf(p);
+}
+/**
+ * The visibility's opacity (MAP.quiet..MAP.bright) remapped onto the time of
+ * day's range (quietFor(p)..MAP.bright): the same fades, a more opaque sheet at night.
+ */
+export function mapOpacity(o, p) {
+  const q = quietFor(p);
+  const f = Math.min(1, Math.max(0, (o - MAP.quiet) / (MAP.bright - MAP.quiet)));
+  return q + (MAP.bright - q) * f;
+}
+
 // ------------------------------------------------------------- corners ahead
 let cornerList = [];
 let cornerTo = -1;
@@ -118,39 +139,125 @@ export function nextCornerAhead(s) {
   return Infinity;
 }
 
-const _ra = pathPoint(0), _rb = pathPoint(0), _rt = pathPoint(0);
-/**
- * The map's "way toward her" at guide s, written into out ({x, z}): the guide
- * itself on its straights, but on a corner's arc (which cuts diagonally across a
- * block) the two street legs through the corner's intersection (the arc's
- * tangent-line intersection). The arc's s range maps evenly onto the two legs,
- * so world-anchored dots stay put. Allocation-free once warm.
- */
-export function routePoint(s, out) {
-  nextCornerAhead(s); // keeps the corner list warm
-  let c = null;
-  for (let k = 0; k < cornerList.length; k++) {
-    const q = cornerList[k];
-    if (q.s1 < s) continue;
-    if (q.s0 <= s) c = q;
-    break;
+// ---------------------------------------------------------------- the wind
+// The map draws the air instead of a route (R3): street streams as flowing ink
+// along their polylines, thermals as rising rings, crosswinds as short arrows,
+// downdrafts as a faint hatched patch. Only sources in view, fading with
+// distance, the strong ones darker.
+export const WIND_MAP = {
+  near: 0.22,      // × span: full strength within this distance of the plane
+  far: 0.78,       // × span: faded to `faint` by here
+  faint: 0.22,
+  max: 40,         // sources drawn at most (the most telling first)
+  maxThermals: 12, // of which thermals
+  roofK: 0.55,     // roof thermals matter less than street, park and plaza ones
+  // strength that reads as "strong" per type (the tiles' ranges, tuned values)
+  ref: { stream: 1.15, thermal: 2.1, cross: 0.9, downdraft: 0.7 },
+};
+
+/** 0.35..1: how strongly a source is inked (by its strength for its type). */
+export function windEmphasis(w) {
+  const ref = WIND_MAP.ref[w.type] ?? 1;
+  const k = (Number.isFinite(w.strength) ? w.strength : 0) / ref;
+  return Math.min(1, Math.max(0.35, k));
+}
+
+/** Horizontal distance (m) from (x, z) to a source: to the polyline for streams, the centre otherwise. */
+export function windDistance(w, x, z) {
+  if (w.type === 'stream') {
+    const P = w.points;
+    if (!P || !P.length) return Infinity;
+    let best = Infinity;
+    for (let k = 0; k + 1 < P.length; k++) {
+      const ax = P[k].x, az = P[k].z, bx = P[k + 1].x, bz = P[k + 1].z;
+      const ux = bx - ax, uz = bz - az, L2 = ux * ux + uz * uz;
+      const t = L2 > 0 ? Math.min(1, Math.max(0, ((x - ax) * ux + (z - az) * uz) / L2)) : 0;
+      best = Math.min(best, Math.hypot(x - (ax + ux * t), z - (az + uz * t)));
+    }
+    if (P.length === 1) best = Math.hypot(x - P[0].x, z - P[0].z);
+    return best;
   }
-  if (!c) { pathPoint(s, _rt); out.x = _rt.x; out.z = _rt.z; return out; }
-  // leg A: the straight into the corner, extended; leg B: the straight out of it
-  pathPoint(c.s0, _ra); pathPoint(c.s0 - 1, _rt);
-  let ax = _ra.x - _rt.x, az = _ra.z - _rt.z;
-  const la = Math.hypot(ax, az) || 1; ax /= la; az /= la;
-  pathPoint(c.s1, _rb); pathPoint(c.s1 + 1, _rt);
-  let bx = _rt.x - _rb.x, bz = _rt.z - _rb.z;
-  const lb = Math.hypot(bx, bz) || 1; bx /= lb; bz /= lb;
-  // intersection I = A + ta * a = B - tb * b (90° corners: ta = tb = R)
-  const den = ax * bz - az * bx;
-  const ta = Math.abs(den) > 1e-6 ? ((_rb.x - _ra.x) * bz - (_rb.z - _ra.z) * bx) / den : 0;
-  const ix = _ra.x + ax * ta, iz = _ra.z + az * ta;
-  const tb = Math.hypot(_rb.x - ix, _rb.z - iz);
-  const d = ((s - c.s0) / (c.s1 - c.s0)) * (ta + tb);
-  if (d <= ta) { out.x = _ra.x + ax * d; out.z = _ra.z + az * d; }
-  else { out.x = ix + bx * (d - ta); out.z = iz + bz * (d - ta); }
+  const c = w.center;
+  return c ? Math.hypot(x - c.x, z - c.z) : Infinity;
+}
+
+/** A source's own reach on the map (m): how far it extends from its distance point. */
+function windExtent(w) {
+  if (w.type === 'cross') return Math.hypot(w.halfSize?.x ?? 0, w.halfSize?.z ?? 0);
+  return w.radius ?? 0;
+}
+
+/** How much a picked source matters on the map (alpha × emphasis; roof thermals count for less). */
+export function windPriority(p) {
+  return p.a * p.e * (p.w.kind === 'roof' ? WIND_MAP.roofK : 1);
+}
+
+/**
+ * Pick the sources to ink around the plane at (x, z) for a map `span` m across:
+ * those that reach into the view (its half-diagonal), each with an alpha that
+ * fades with distance and an emphasis by strength. Fills `out` (an array of
+ * reusable {w, a, e} records, grown as needed) with the most telling first and
+ * returns the count: at most WIND_MAP.max, of which at most WIND_MAP.maxThermals
+ * thermals (the city has many warm roofs; the map shows the ones that matter).
+ * Allocation-free once warm.
+ */
+export function selectWinds(winds, x, z, span, out) {
+  let n = 0;
+  if (!winds || !Number.isFinite(x) || !Number.isFinite(z)) return 0;
+  const view = span * 0.5 * Math.SQRT2;
+  const near = WIND_MAP.near * span, far = WIND_MAP.far * span;
+  for (let i = 0; i < winds.length; i++) {
+    const w = winds[i];
+    if (!w || !w.type) continue;
+    const d = windDistance(w, x, z);
+    if (!(d - windExtent(w) <= view)) continue;
+    const f = Math.min(1, Math.max(0, (d - near) / (far - near)));
+    const r = out[n] ?? (out[n] = { w: null, a: 0, e: 0 });
+    r.w = w;
+    r.a = 1 - (1 - WIND_MAP.faint) * f * f * (3 - 2 * f);
+    r.e = windEmphasis(w);
+    n++;
+  }
+  // most telling first (insertion sort: a few dozen records, in place)
+  for (let i = 1; i < n; i++) {
+    const r = out[i], pr = windPriority(r);
+    let j = i - 1;
+    while (j >= 0 && windPriority(out[j]) < pr) { out[j + 1] = out[j]; j--; }
+    out[j + 1] = r;
+  }
+  // keep the budget: swap dropped records past the end so they stay reusable
+  let kept = 0, thermals = 0;
+  for (let i = 0; i < n && kept < WIND_MAP.max; i++) {
+    const r = out[i];
+    if (r.w.type === 'thermal') { if (thermals >= WIND_MAP.maxThermals) continue; thermals++; }
+    if (i !== kept) { out[i] = out[kept]; out[kept] = r; }
+    kept++;
+  }
+  return kept;
+}
+
+/** Length (m, horizontal) of a polyline of {x, z} points. */
+export function polyLength(P) {
+  let L = 0;
+  for (let k = 0; k + 1 < P.length; k++) L += Math.hypot(P[k + 1].x - P[k].x, P[k + 1].z - P[k].z);
+  return L;
+}
+
+/** The point at arc length d along a polyline, with its unit direction: writes {x, z, dx, dz}. */
+export function polyAt(P, d, out) {
+  let rest = Math.max(0, d);
+  for (let k = 0; k + 1 < P.length; k++) {
+    const ax = P[k].x, az = P[k].z, ux = P[k + 1].x - ax, uz = P[k + 1].z - az;
+    const L = Math.hypot(ux, uz);
+    if (L <= 0) continue;
+    if (rest <= L || k + 2 === P.length) {
+      const t = Math.min(1, rest / L);
+      out.x = ax + ux * t; out.z = az + uz * t; out.dx = ux / L; out.dz = uz / L;
+      return out;
+    }
+    rest -= L;
+  }
+  out.x = P[0]?.x ?? 0; out.z = P[0]?.z ?? 0; out.dx = 0; out.dz = -1;
   return out;
 }
 
@@ -159,24 +266,35 @@ const lerp = (a, b, t) => a + (b - a) * t;
 function mix3(a, b, t, out) { out[0] = lerp(a[0], b[0], t); out[1] = lerp(a[1], b[1], t); out[2] = lerp(a[2], b[2], t); return out; }
 const C = {
   inkGold: [96, 58, 34], inkBlue: [36, 42, 96],
-  paperGold: [250, 240, 220], paperBlue: [212, 214, 228],
+  // the paper stays lit paper at dusk: only a gentle cool tint (R3)
+  paperGold: [250, 240, 220], paperBlue: [238, 232, 224],
   riverGold: [128, 150, 162], riverBlue: [92, 112, 152],
   parkGold: [138, 160, 96], parkBlue: [96, 128, 110],
   seal: [196, 98, 64],
+  // the air: streams in a deep sea-blue ink, lift in warm amber, sink in slate
+  windGold: [52, 92, 120], windBlue: [22, 40, 112],
+  liftGold: [206, 120, 44], liftBlue: [190, 96, 28],
+  sinkGold: [98, 88, 104], sinkBlue: [48, 46, 84],
   // block tints: ochre, rose, sage (golden) -> slate, lilac, teal (blue)
   tintGold: [[214, 168, 108], [210, 140, 120], [170, 176, 130]],
   tintBlue: [[120, 130, 176], [150, 128, 172], [110, 150, 160]],
 };
-/** Colours for palette progress p (0 golden hour .. 1 blue hour): {ink, paper, river, park, seal} as [r,g,b]. */
+/** Colours for palette progress p (0 golden hour .. 1 blue hour): {ink, paper, river, park, seal, wind, lift, sink} as [r,g,b]. */
 export function inkColors(p, out) {
   const t = Math.min(1, Math.max(0, Number.isFinite(p) ? p : 0));
   const e = t * t * (3 - 2 * t);
-  const o = out ?? { ink: [0, 0, 0], paper: [0, 0, 0], river: [0, 0, 0], park: [0, 0, 0], seal: C.seal, tints: [[0, 0, 0], [0, 0, 0], [0, 0, 0]] };
+  const o = out ?? {
+    ink: [0, 0, 0], paper: [0, 0, 0], river: [0, 0, 0], park: [0, 0, 0], seal: C.seal, tints: [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
+    wind: [0, 0, 0], lift: [0, 0, 0], sink: [0, 0, 0],
+  };
   for (let k = 0; k < 3; k++) mix3(C.tintGold[k], C.tintBlue[k], e, o.tints[k]);
   mix3(C.inkGold, C.inkBlue, e, o.ink);
   mix3(C.paperGold, C.paperBlue, e, o.paper);
   mix3(C.riverGold, C.riverBlue, e, o.river);
   mix3(C.parkGold, C.parkBlue, e, o.park);
+  mix3(C.windGold, C.windBlue, e, o.wind);
+  mix3(C.liftGold, C.liftBlue, e, o.lift);
+  mix3(C.sinkGold, C.sinkBlue, e, o.sink);
   return o;
 }
 

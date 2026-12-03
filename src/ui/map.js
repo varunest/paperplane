@@ -2,24 +2,27 @@
 // corner. 2D canvas only (no WebGL draw calls). See mapCore.js for the pure parts.
 //
 //   createPaperMap(root) => { update(frame), show(), hide(), resize() }
-//   frame = { position, velocity?, heading?, s, lateral?, palette, flying, herPos, restAt? }
+//   frame = { position, velocity?, heading?, s, lateral?, palette, flying, herPos, restAt?, winds? }
 //   (restAt {x, z, heading?}: where the next flight starts; off flight the ink is
-//   re-cut there ahead of time. Default: the launch handover.)
+//   re-cut there ahead of time. Default: the launch handover.
+//   winds: the world's live WindSource[] (world.getWindSources()), inked as the air.)
 //
 // Layers, composed at <= 20 Hz and only when something moved meaningfully:
 //   paper   (baked per size / palette step): deckled sheet, drop shadow, grain, mottling
 //   ink     (baked per ~100 m of travel / palette step): blocks, river, park, plaza, world-aligned
 //           -> drawn rotated so the heading is up, multiplied into the paper
-//   marks   (each redraw): the dotted way toward her, her sealed envelope, the plane glyph
+//   air     (each redraw): the wind, hand-inked and drifting gently (streams, thermals,
+//           crosswinds, downdrafts in view; faded with distance, strong ones darker)
+//   marks   (each redraw): her sealed envelope (or an edge pointer toward her), the plane glyph
 //   crease  (baked per size): the fold cross and a soft edge tone, over everything
 // update() itself never allocates; bakes do (rarely). The ink is baked into a
 // back buffer a little at a time (<= BAKE_BUDGET ms per frame), ahead of need
 // (centred ahead of the plane along its heading), and swapped in when done.
 import { pathPoint, projectToPath } from '../core/path.js';
-import { HER_DISTANCE } from '../core/config.js';
 import {
   MAP, worldToMap, edgePlacement, createVisibility, nextCornerAhead, wrapAngle,
-  headingFromVelocity, inkColors, extractAreaSteps, inkTarget, needsRecut, hash01, routePoint,
+  headingFromVelocity, inkColors, extractAreaSteps, inkTarget, needsRecut, hash01,
+  selectWinds, polyLength, polyAt, mapOpacity, duskOf,
 } from './mapCore.js';
 
 const DRAW_INTERVAL = 50;   // ms: at most 20 Hz
@@ -27,6 +30,7 @@ const BAKE_BUDGET = 0.7;    // ms of ink baking per frame (a step may overrun a 
 const PAD = 7;              // css px around the sheet for its shadow
 // where the launch hands over (story/launch.js: 15.5 m out of the window, facing -Z)
 const REST = { x: 0, z: -15.5, heading: 0 };
+const NO_DASH = [];
 const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
 
 export function createPaperMap(root) {
@@ -54,7 +58,8 @@ export function createPaperMap(root) {
   const sty = {};
   const restyle = () => {
     sty.paper = rgba(col.paper, 1);
-    sty.dot = rgba(col.seal, 0.9); sty.halo = rgba(col.paper, 0.75);
+    sty.halo = rgba(col.paper, 0.75);
+    sty.wind = rgba(col.wind, 1); sty.lift = rgba(col.lift, 1); sty.sink = rgba(col.sink, 1);
     sty.wingL = rgba(col.ink, 0.92); sty.wingR = rgba(col.ink, 0.66); sty.keel = rgba(col.paper, 0.85);
     sty.envInk = rgba(col.ink, 0.85); sty.seal = rgba(col.seal, 1); sty.chevron = rgba(col.seal, 0.95);
   };
@@ -73,7 +78,14 @@ export function createPaperMap(root) {
   const _m = { x: 0, y: 0 };
   const _e = { x: 0, y: 0, inside: true, angle: 0 };
   const _c = { x: 0, z: 0 };
-  const _r = { x: 0, z: 0 };
+  const _a = { x: 0, z: 0, dx: 0, dz: -1 };
+  const _m2 = { x: 0, y: 0 };
+  const picks = [];      // reusable {w, a, e} records (selectWinds)
+  const lens = new WeakMap(); // stream polyline lengths (sources are immutable once placed)
+  // dash patterns, rebuilt on resize (setLineDash keeps a copy; no per-draw arrays)
+  let dashFlow = [3, 6], dashSink = [1, 2.2];
+  let nightK = 1;       // stroke weight of the air (1 by day)
+  let airCount = 0;     // wind sources inked on the last redraw (they animate: keep redrawing)
   const _p = pathPoint(0);
   const _q = pathPoint(0);
 
@@ -446,8 +458,158 @@ export function createPaperMap(root) {
     g.restore();
   }
 
+  // ------------------------------------------------------------ the air
+  // Each redraw (<= 20 Hz), straight onto the map in heading-up pixels. Every
+  // style is a prebuilt string and every alpha goes through globalAlpha: no
+  // allocations. Sizes have a floor in css px so a small source still reads.
+  const TAU = Math.PI * 2;
+  const frac = (v) => v - Math.floor(v);
+  function toMap(x, z, px, pz, ppm, out) {
+    worldToMap(x, z, px, pz, smoothHeading, ppm, out);
+    out.x += W / 2; out.y += W / 2;
+    return out;
+  }
+  function chevron(g, x, y, ux, uy, size) {
+    // a small open arrowhead pointing along (ux, uy)
+    const bx = x - ux * size, by = y - uy * size;
+    const nx = -uy * size * 0.62, ny = ux * size * 0.62;
+    g.moveTo(bx + nx, by + ny); g.lineTo(x, y); g.lineTo(bx - nx, by - ny);
+  }
+  function drawStream(g, w, a, e, px, pz, ppm, t) {
+    const P = w.points;
+    if (!P || P.length < 2) return;
+    let L = lens.get(w);
+    if (L === undefined) { L = polyLength(P); lens.set(w, L); }
+    if (!(L > 1)) return;
+    // the body of the air: a soft wide wash as wide as the stream (min 2.5 css px)
+    g.beginPath();
+    for (let k = 0; k < P.length; k++) {
+      toMap(P[k].x, P[k].z, px, pz, ppm, _m2);
+      if (k) g.lineTo(_m2.x, _m2.y); else g.moveTo(_m2.x, _m2.y);
+    }
+    g.strokeStyle = sty.wind;
+    g.globalAlpha = a * (0.07 + 0.07 * e);
+    g.lineWidth = Math.min(8 * dpr, Math.max(2.5 * dpr, w.radius * 1.3 * ppm));
+    g.stroke();
+    // flowing ink: dashes drifting downstream, faster when strong
+    g.globalAlpha = a * (0.45 + 0.45 * e);
+    g.lineWidth = (0.75 + 0.55 * e) * dpr * nightK;
+    g.setLineDash(dashFlow);
+    g.lineDashOffset = -t * (5 + 9 * e) * dpr;
+    g.stroke();
+    g.setLineDash(NO_DASH);
+    g.lineDashOffset = 0;
+    // arrowheads riding the stream, fading in and out at its ends
+    const sp = 46, n = Math.max(1, Math.floor(L / sp));
+    const drift = t * (3 + 5 * e);
+    g.lineWidth = (0.8 + 0.4 * e) * dpr * nightK;
+    for (let k = 0; k < n; k++) {
+      const d = frac((k * sp + drift) / (n * sp)) * L;
+      const fade = Math.sin(Math.PI * (d / L));
+      if (fade < 0.05) continue;
+      polyAt(P, d, _a);
+      toMap(_a.x, _a.z, px, pz, ppm, _m2);
+      toMap(_a.x + _a.dx, _a.z + _a.dz, px, pz, ppm, _m);
+      let ux = _m.x - _m2.x, uy = _m.y - _m2.y;
+      const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
+      g.globalAlpha = a * fade * (0.55 + 0.4 * e);
+      g.beginPath();
+      chevron(g, _m2.x, _m2.y, ux, uy, (2.2 + 1.2 * e) * dpr);
+      g.stroke();
+    }
+  }
+  function drawThermal(g, w, a, e, px, pz, ppm, t) {
+    const c = w.center;
+    toMap(c.x, c.z, px, pz, ppm, _m2);
+    // a roof's warm air is a lesser mark than a street's, park's or her plaza's
+    const roof = w.kind === 'roof';
+    const R = Math.max((roof ? 2.8 : 3.6) * dpr, w.radius * ppm * (roof ? 0.8 : 1));
+    // a warm wash where the air rises
+    g.fillStyle = sty.lift;
+    if (!roof) {
+      g.globalAlpha = a * (0.07 + 0.08 * e);
+      g.beginPath(); g.arc(_m2.x, _m2.y, R, 0, TAU); g.fill();
+    }
+    // rings rising out of it: born small at the core, widening and fading
+    g.strokeStyle = sty.lift;
+    g.lineWidth = (0.65 + 0.4 * e) * dpr * nightK;
+    const rate = 0.22 + 0.18 * e;
+    if (roof) a *= 0.75;
+    for (let k = 0, nr = roof ? 2 : 3; k < nr; k++) {
+      const f = frac(t * rate + k / nr + (c.x * 0.013 + c.z * 0.007));
+      g.globalAlpha = a * (1 - f) * Math.min(1, f * 5) * (0.6 + 0.4 * e);
+      g.beginPath(); g.arc(_m2.x, _m2.y, R * (0.25 + 0.85 * f), 0, TAU); g.stroke();
+    }
+    // the core
+    g.fillStyle = sty.lift;
+    g.globalAlpha = a * (0.55 + 0.4 * e);
+    g.beginPath(); g.arc(_m2.x, _m2.y, (0.8 + 0.5 * e) * dpr, 0, TAU); g.fill();
+  }
+  function drawCross(g, w, a, e, px, pz, ppm, t) {
+    const c = w.center, D = w.dir, H = w.halfSize;
+    if (!D || !H) return;
+    const dl = Math.hypot(D.x, D.z) || 1, dx = D.x / dl, dz = D.z / dl;
+    const half = Math.abs(H.x * dx) + Math.abs(H.z * dz); // m along the wind
+    const arrow = Math.max(12, 5 * dpr / ppm);            // m (min 5 css px)
+    const run = Math.max(0, half - arrow / 2);
+    g.strokeStyle = sty.wind;
+    g.lineWidth = (0.8 + 0.4 * e) * dpr * nightK;
+    for (let k = 0; k < 2; k++) {
+      const f = frac(t * (0.18 + 0.14 * e) + k / 2 + c.x * 0.011);
+      const along = (f * 2 - 1) * run;
+      const hx = c.x + dx * (along + arrow / 2), hz = c.z + dz * (along + arrow / 2);
+      toMap(c.x + dx * (along - arrow / 2), c.z + dz * (along - arrow / 2), px, pz, ppm, _m);
+      toMap(hx, hz, px, pz, ppm, _m2);
+      let ux = _m2.x - _m.x, uy = _m2.y - _m.y;
+      const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
+      g.globalAlpha = a * Math.sin(Math.PI * f) * (0.5 + 0.45 * e);
+      g.beginPath();
+      g.moveTo(_m.x, _m.y); g.lineTo(_m2.x, _m2.y);
+      chevron(g, _m2.x, _m2.y, ux, uy, (2.2 + 1.0 * e) * dpr);
+      g.stroke();
+    }
+  }
+  function drawDowndraft(g, w, a, e, px, pz, ppm) {
+    const c = w.center;
+    toMap(c.x, c.z, px, pz, ppm, _m2);
+    const R = Math.max(4 * dpr, w.radius * ppm);
+    g.strokeStyle = sty.sink;
+    g.lineWidth = 0.6 * dpr * nightK;
+    g.globalAlpha = a * (0.35 + 0.3 * e);
+    g.setLineDash(dashSink);
+    g.beginPath(); g.arc(_m2.x, _m2.y, R, 0, TAU); g.stroke();
+    g.setLineDash(NO_DASH);
+    // a light hatch inside, at a fixed slant on the paper
+    g.globalAlpha = a * (0.25 + 0.25 * e);
+    g.beginPath();
+    for (let k = -2; k <= 2; k++) {
+      const o = (k / 2.6) * R, h = Math.sqrt(Math.max(0, R * R - o * o)) * 0.85;
+      // lines at 45 degrees: offset across (1, 1)/sqrt2, run along (1, -1)/sqrt2
+      const ox = _m2.x + o * Math.SQRT1_2, oy = _m2.y + o * Math.SQRT1_2;
+      g.moveTo(ox - h * Math.SQRT1_2, oy + h * Math.SQRT1_2);
+      g.lineTo(ox + h * Math.SQRT1_2, oy - h * Math.SQRT1_2);
+    }
+    g.stroke();
+  }
+  /** The air around the plane at (px, pz). Returns how many sources were inked. */
+  function drawWinds(g, winds, px, pz, ppm, t) {
+    const n = selectWinds(winds, px, pz, span, picks);
+    if (!n) return 0;
+    g.save();
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    // sinks and lift under the moving air
+    for (let k = 0; k < n; k++) if (picks[k].w.type === 'downdraft') drawDowndraft(g, picks[k].w, picks[k].a, picks[k].e, px, pz, ppm);
+    for (let k = 0; k < n; k++) if (picks[k].w.type === 'thermal') drawThermal(g, picks[k].w, picks[k].a, picks[k].e, px, pz, ppm, t);
+    for (let k = 0; k < n; k++) if (picks[k].w.type === 'stream') drawStream(g, picks[k].w, picks[k].a, picks[k].e, px, pz, ppm, t);
+    for (let k = 0; k < n; k++) if (picks[k].w.type === 'cross') drawCross(g, picks[k].w, picks[k].a, picks[k].e, px, pz, ppm, t);
+    g.restore();
+    g.globalAlpha = 1;
+    return n;
+  }
+
   // --------------------------------------------------------------- compose
-  function draw(px, pz, s, herPos) {
+  function draw(px, pz, herPos, winds, tSec) {
     const g = ctx;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalAlpha = 1;
@@ -474,25 +636,8 @@ export function createPaperMap(root) {
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = 'source-over';
 
-    // the way toward her: soft dots along the streets ahead, round its next corner
-    // through the intersection (the guide's arc would cut across a block)
-    const toCorner = nextCornerAhead(s);
-    let sEnd = s + Math.max(span * 0.62, Math.min(toCorner + 140, span * 1.1));
-    if (s < HER_DISTANCE) sEnd = Math.min(sEnd, HER_DISTANCE);
-    const step = 9;
-    const s0 = Math.ceil((s + 8) / step) * step; // world-anchored dots: they don't crawl
-    const lim = sheet / 2 - 3 * dpr;
-    g.fillStyle = sty.dot;
-    for (let k = s0, n = 0; herPos && k < sEnd && n < 80; k += step, n++) {
-      routePoint(k, _r);
-      worldToMap(_r.x, _r.z, px, pz, smoothHeading, ppm, _m);
-      if (Math.abs(_m.x) > lim || Math.abs(_m.y) > lim) continue;
-      const f = (k - s) / (sEnd - s);
-      g.globalAlpha = 0.85 * (1 - f * f) * Math.min(1, (k - s) / 24);
-      g.beginPath();
-      g.arc(W / 2 + _m.x, W / 2 + _m.y, 1.25 * dpr, 0, Math.PI * 2);
-      g.fill();
-    }
+    // the air: where it carries, lifts, pushes and sinks
+    airCount = winds ? drawWinds(g, winds, px, pz, ppm, tSec) : 0;
     g.globalAlpha = 1;
     g.restore();
 
@@ -559,6 +704,7 @@ export function createPaperMap(root) {
     sheet = W - 2 * PAD * dpr;
     half = sheet / 2;
     sheetPath = deckledPath(PAD * dpr, PAD * dpr, sheet, 4 * dpr, 23);
+    dashFlow = [3 * dpr, 6 * dpr]; dashSink = [1 * dpr, 2.2 * dpr];
     bakeGrain();
     bakeShadow();
     bakePaper();
@@ -597,6 +743,7 @@ export function createPaperMap(root) {
 
     const pos = frame.position, s = Number.isFinite(frame.s) ? frame.s : 0;
     const her = frame.herPos ?? null;
+    const winds = frame.winds ?? null;
     heading = Number.isFinite(frame.heading) ? frame.heading : headingFromVelocity(frame.velocity, heading);
     if (!haveHeading) { smoothHeading = heading; haveHeading = true; span = MAP.span; }
     else smoothHeading = wrapAngle(smoothHeading + wrapAngle(heading - smoothHeading) * (1 - Math.exp(-dt / 0.3)));
@@ -609,9 +756,10 @@ export function createPaperMap(root) {
     const off = her ? wrapAngle(heading - routeH) : 0;
     let lateral = frame.lateral;
     if (!Number.isFinite(lateral)) lateral = now - lastDraw >= DRAW_INTERVAL ? projectToPath(pos, s).lateral : 0;
-    const o = vis.step(dt, toCorner, off, lateral);
+    const p = frame.palette?.progress;
+    const o = mapOpacity(vis.step(dt, toCorner, off, lateral), p);
     // quantised write: at most ~55 style changes over a whole fade
-    if (Math.abs(o - lastOpacity) >= 0.01 || (o !== lastOpacity && (o === MAP.quiet || o === MAP.bright))) {
+    if (Math.abs(o - lastOpacity) >= 0.01 || (o !== lastOpacity && o === MAP.bright)) {
       lastOpacity = o; canvas.style.opacity = String(Math.round(o * 100) / 100);
     }
 
@@ -619,11 +767,13 @@ export function createPaperMap(root) {
     span += (spanTarget - span) * (1 - Math.exp(-dt / 1.2));
 
     // palette: ink and paper drift from golden to blue hour, in small steps
-    const p = frame.palette?.progress;
     bucket = Math.round((Number.isFinite(p) ? p : 0) * 20);
 
     // colours step: the paper and marks follow at once (no bake); the ink follows on its next cut
-    if (bucket !== paperBucket) { inkColors(bucket / 20, col); restyle(); paperBucket = bucket; dirty = true; }
+    if (bucket !== paperBucket) {
+      inkColors(bucket / 20, col); restyle(); paperBucket = bucket; dirty = true;
+      nightK = 1 + 0.4 * duskOf(bucket / 20); // deeper, slightly bolder air at night
+    }
 
     // ink: keep a cut centred a little ahead of the plane; bake it in slices
     inkTarget(pos.x, pos.z, heading, _c);
@@ -644,13 +794,14 @@ export function createPaperMap(root) {
       || Math.abs(wrapAngle(heading - smoothHeading - last.w)) > 0.01
       || Math.abs(span - last.span) > 0.3
       || (her ? her.x !== last.hx || her.z !== last.hz : !Number.isNaN(last.hx));
-    if (!dirty && !moved) return;
+    // the air drifts: while any is inked the map keeps redrawing (still at <= 20 Hz)
+    if (!dirty && !moved && !(airCount > 0 && winds)) return;
     lastDraw = now;
     dirty = false;
     last.x = pos.x; last.z = pos.z; last.h = smoothHeading; last.span = span;
     last.w = wrapAngle(heading - smoothHeading);
     last.hx = her ? her.x : NaN; last.hz = her ? her.z : NaN;
-    draw(pos.x, pos.z, s, her);
+    draw(pos.x, pos.z, her, winds, now / 1000);
   }
 
   // Bake the paper and cut the ink where the launch hands over (the window, at
@@ -662,7 +813,7 @@ export function createPaperMap(root) {
     if (!alive) return;
     pumpBake(Math.max(1, Math.min(8, dl?.timeRemaining?.() ?? 4)));
     if (job) idle(idlePump);
-    else if (!shown) { draw(0, 0, 0, null); dirty = true; } // first composite (texture uploads) while hidden
+    else if (!shown) { draw(0, 0, null, null, 0); dirty = true; } // first composite (texture uploads) while hidden
   };
   idle(() => {
     if (!alive) return;

@@ -303,7 +303,8 @@ const devRest = devStart === null ? null : (() => {
   const p = streetPose(devStart);
   return { x: p.position.x, z: p.position.z, heading: Math.atan2(p.dir.x, -p.dir.z) };
 })();
-const mapFrame = { position: null, velocity: null, s: 0, lateral: 0, palette: null, flying: false, herPos: null, restAt: devRest };
+// winds: the world's live wind list (filled in place as tiles stream), inked on the map
+const mapFrame = { position: null, velocity: null, s: 0, lateral: 0, palette: null, flying: false, herPos: null, restAt: devRest, winds: world.getWindSources() };
 const herBenchPos = world.herAnchor().benchPos; // fixed for the run; herAnchor() returns fresh copies
 const herBagPos = world.herAnchor().bagPos;
 const approachAssist = createApproachAssist(flight, herBagPos);

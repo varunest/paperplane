@@ -90,12 +90,17 @@ export class Geo {
   /** opts: {facade, emit, sway} select which extra attributes are written. */
   constructor(opts = {}) {
     this.opts = opts;
+    // staggered starting sizes: the buffers double at different vertex counts, so
+    // a big tile never pays for five large reallocations in the same time slice
     const n = 3 * 4096;
-    this.pos = new Buf(n); this.nor = new Buf(n); this.col = new Buf(n);
-    this.fac = opts.facade ? new Buf(4096 * 4) : null;
-    this.win = opts.facade ? new Buf(4096 * 4) : null;
-    this.em = opts.emit ? new Buf(4096 * 4) : null;
-    this.sw = opts.sway ? new Buf(4096 * 2) : null;
+    const st = (k, i) => Math.round(k * 2 ** (i / 6));
+    this.pos = new Buf(n); this.nor = new Buf(st(n, 1)); this.col = new Buf(st(n, 2));
+    this.fac = opts.facade ? new Buf(st(4096 * 4, 3)) : null;
+    this.win = opts.facade ? new Buf(st(4096 * 4, 4)) : null;
+    this.em = opts.emit ? new Buf(st(4096 * 4, 5)) : null;
+    this.sw = opts.sway ? new Buf(st(4096 * 2, 3)) : null;
+    this.lf = null;   // lazy: foliage card (u, v, kind), see card()
+    this.L = null;
     this.n = 0;
     this.c = [1, 1, 1];
     this.e = [0, 0, 0, 0];
@@ -104,6 +109,8 @@ export class Geo {
     this.s = [0, 0];
     this.swayK = 0;
     this.anchors = null;
+    this.bx0 = Infinity; this.by0 = Infinity; this.bz0 = Infinity;
+    this.bx1 = -Infinity; this.by1 = -Infinity; this.bz1 = -Infinity;
   }
 
   /** Record a point of interest (see the header). */
@@ -115,7 +122,7 @@ export class Geo {
 
   /** Start a lazily created sway buffer (zeros for every vertex so far). */
   _startSway(before) {
-    this.sw = new Buf(Math.max(4096 * 2, before * 4));
+    this.sw = new Buf(Math.max(Math.round(4096 * 2 * 2 ** 0.5), before * 4));
     this.sw.i = before * 2; // Float32Array starts zeroed
   }
 
@@ -131,6 +138,10 @@ export class Geo {
   /** push one vertex; fu/fv are facade uv (only used with opts.facade), sw = sway amount */
   v(x, y, z, nx, ny, nz, fu = 0, fv = 0, sw = 0) {
     this.n++;
+    // running bounds (toGeometry needs no pass over a big tile's vertices)
+    if (x < this.bx0) this.bx0 = x; if (x > this.bx1) this.bx1 = x;
+    if (y < this.by0) this.by0 = y; if (y > this.by1) this.by1 = y;
+    if (z < this.bz0) this.bz0 = z; if (z > this.bz1) this.bz1 = z;
     const P = this.pos, N = this.nor, Co = this.col;
     P.room(3); N.room(3); Co.room(3);
     let a = P.a, i = P.i; a[i] = x; a[i + 1] = y; a[i + 2] = z; P.i = i + 3;
@@ -145,6 +156,13 @@ export class Geo {
     if (this.em) {
       const E = this.em; E.room(4);
       a = E.a; i = E.i; const e = this.e; a[i] = e[0]; a[i + 1] = e[1]; a[i + 2] = e[2]; a[i + 3] = e[3]; E.i = i + 4;
+    }
+    if (this.L || this.lf) {
+      if (!this.lf) { this.lf = new Buf(Math.max(4096 * 3, this.n * 6)); this.lf.i = (this.n - 1) * 3; }
+      const Lb = this.lf; Lb.room(3);
+      a = Lb.a; i = Lb.i; const l = this.L;
+      if (l) { a[i] = l[0]; a[i + 1] = l[1]; a[i + 2] = l[2]; } else { a[i] = 0; a[i + 1] = 0; a[i + 2] = 0; }
+      Lb.i = i + 3;
     }
     const k = sw || this.swayK;
     if (k && !this.sw) this._startSway(this.n - 1); // this vertex is written below
@@ -287,6 +305,144 @@ export class Geo {
     this.c = base;
   }
 
+  /**
+   * Triangle with its own (soft) corner normals; the winding is flipped to face
+   * their sum. sw*: per-corner sway (0: the builder's swayK).
+   */
+  triN(a, b, c, na, nb, nc, swA = 0, swB = 0, swC = 0) {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
+    if (fx * fx + fy * fy + fz * fz < 1e-18) return;
+    if (fx * (na[0] + nb[0] + nc[0]) + fy * (na[1] + nb[1] + nc[1]) + fz * (na[2] + nb[2] + nc[2]) < 0) {
+      [b, c] = [c, b]; [nb, nc] = [nc, nb]; [swB, swC] = [swC, swB];
+    }
+    this.v(a[0], a[1], a[2], na[0], na[1], na[2], 0, 0, swA);
+    this.v(b[0], b[1], b[2], nb[0], nb[1], nb[2], 0, 0, swB);
+    this.v(c[0], c[1], c[2], nc[0], nc[1], nc[2], 0, 0, swC);
+  }
+
+  /**
+   * A foliage card: a quad of corners c[0..3] (counter-clockwise seen from its
+   * front), drawn from both sides, cut into leaves in the props fragment shader
+   * (aLeaf = card uv and the leaf kind). n[0..3]: per-corner (foliage) normals,
+   * used for both sides so a crown shades as one soft volume. sw[0..3]: sway.
+   */
+  card(c, n, kind, sw = [0, 0, 0, 0]) {
+    const uv = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    const L = this.L;
+    const vtx = (k) => { this.L = [uv[k][0], uv[k][1], kind]; this.v(c[k][0], c[k][1], c[k][2], n[k][0], n[k][1], n[k][2], 0, 0, sw[k]); };
+    for (const k of [0, 1, 2, 0, 2, 3]) vtx(k);
+    for (const k of [0, 2, 1, 0, 3, 2]) vtx(k);
+    this.L = L;
+  }
+
+  /**
+   * A smooth tapered tube through points (trunks, limbs, stems, scrolls): rings
+   * of `seg` sides, parallel-transported (no twist), soft normals.
+   * rad: radius per point; sway (optional): per-point sway amount;
+   * colorFn(i, j) (optional): colour of the quad between rings i, i+1 at side j.
+   */
+  tube(pts, rad, seg = 6, sway = null, colorFn = null) {
+    const n = pts.length;
+    if (n < 2) return;
+    const rings = [];
+    let ux = 0, uy = 0, uz = 0;
+    for (let i = 0; i < n; i++) {
+      const p = pts[Math.min(n - 1, i + 1)], q = pts[Math.max(0, i - 1)];
+      let tx = p[0] - q[0], ty = p[1] - q[1], tz = p[2] - q[2];
+      const tl = Math.hypot(tx, ty, tz) || 1;
+      tx /= tl; ty /= tl; tz /= tl;
+      if (i === 0) {
+        // any vector across the first tangent
+        if (Math.abs(ty) < 0.9) { ux = tz; uy = 0; uz = -tx; } else { ux = 0; uy = -tz; uz = ty; }
+      }
+      // transport the previous u onto this ring's plane
+      const d = ux * tx + uy * ty + uz * tz;
+      ux -= tx * d; uy -= ty * d; uz -= tz * d;
+      const ul = Math.hypot(ux, uy, uz) || 1;
+      ux /= ul; uy /= ul; uz /= ul;
+      const wx = ty * uz - tz * uy, wy = tz * ux - tx * uz, wz = tx * uy - ty * ux;
+      const ring = [];
+      const r = rad[i];
+      for (let j = 0; j < seg; j++) {
+        const a = (j / seg) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+        const nx = ux * ca + wx * sa, ny = uy * ca + wy * sa, nz = uz * ca + wz * sa;
+        ring.push([pts[i][0] + nx * r, pts[i][1] + ny * r, pts[i][2] + nz * r, nx, ny, nz]);
+      }
+      rings.push(ring);
+    }
+    const base = this.c;
+    for (let i = 0; i < n - 1; i++) {
+      const A = rings[i], B = rings[i + 1];
+      const sa = sway ? sway[i] : 0, sb = sway ? sway[i + 1] : 0;
+      for (let j = 0; j < seg; j++) {
+        const j1 = (j + 1) % seg;
+        if (colorFn) this.c = colorFn(i, j);
+        const a0 = A[j], a1 = A[j1], b0 = B[j], b1 = B[j1];
+        this.triN(a0, a1, b1, [a0[3], a0[4], a0[5]], [a1[3], a1[4], a1[5]], [b1[3], b1[4], b1[5]], sa, sa, sb);
+        this.triN(a0, b1, b0, [a0[3], a0[4], a0[5]], [b1[3], b1[4], b1[5]], [b0[3], b0[4], b0[5]], sa, sb, sb);
+      }
+    }
+    this.c = base;
+  }
+
+  /**
+   * A leaf clump: a lumpy ellipsoid like blob(smooth), but its normals lean
+   * toward the normals of an enclosing crown ellipsoid (crown = {x, y, z, rx,
+   * ry, rz, k}; k 0 = the clump's own, 1 = the crown's), so many clumps shade
+   * as one soft volume while their outlines stay leafy.
+   */
+  clump(x, y, z, rx, ry, rz, detail, jitter, seed, colorFn, crown) {
+    const { pos: src, ids, n } = ICO[detail];
+    let h = seed >>> 0;
+    const rnd = () => {
+      h = (h + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(h ^ (h >>> 15), h | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const jit = new Float32Array(n);
+    for (let i = 0; i < n; i++) jit[i] = 1 + (rnd() - 0.5) * 2 * jitter;
+    const k = crown ? crown.k : 0;
+    const P = [], N = [];
+    for (let i = 0; i < src.length; i += 3) {
+      const j = jit[ids[i / 3]];
+      const px = x + src[i] * rx * j, py = y + src[i + 1] * ry * j, pz = z + src[i + 2] * rz * j;
+      let nx = src[i] / rx, ny = src[i + 1] / ry, nz = src[i + 2] / rz;
+      let l = Math.hypot(nx, ny, nz) || 1;
+      nx /= l; ny /= l; nz /= l;
+      if (k) {
+        let cx = (px - crown.x) / (crown.rx * crown.rx), cy = (py - crown.y) / (crown.ry * crown.ry), cz = (pz - crown.z) / (crown.rz * crown.rz);
+        l = Math.hypot(cx, cy, cz) || 1;
+        nx = nx * (1 - k) + (cx / l) * k; ny = ny * (1 - k) + (cy / l) * k; nz = nz * (1 - k) + (cz / l) * k;
+        l = Math.hypot(nx, ny, nz) || 1;
+        nx /= l; ny /= l; nz /= l;
+      }
+      P.push([px, py, pz]); N.push([nx, ny, nz]);
+    }
+    const base = this.c;
+    for (let t = 0; t < P.length; t += 3) {
+      if (colorFn) this.c = colorFn((P[t][1] + P[t + 1][1] + P[t + 2][1]) / 3 - y, rnd);
+      // wind outward from the clump centre (the soft normals may lean away from it)
+      const a = P[t], b = P[t + 1], c = P[t + 2];
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
+      const ox = (a[0] + b[0] + c[0]) / 3 - x, oy = (a[1] + b[1] + c[1]) / 3 - y, oz = (a[2] + b[2] + c[2]) / 3 - z;
+      if (fx * ox + fy * oy + fz * oz >= 0) {
+        this.v(a[0], a[1], a[2], N[t][0], N[t][1], N[t][2]);
+        this.v(b[0], b[1], b[2], N[t + 1][0], N[t + 1][1], N[t + 1][2]);
+        this.v(c[0], c[1], c[2], N[t + 2][0], N[t + 2][1], N[t + 2][2]);
+      } else {
+        this.v(a[0], a[1], a[2], N[t][0], N[t][1], N[t][2]);
+        this.v(c[0], c[1], c[2], N[t + 2][0], N[t + 2][1], N[t + 2][2]);
+        this.v(b[0], b[1], b[2], N[t + 1][0], N[t + 1][1], N[t + 1][2]);
+      }
+    }
+    this.c = base;
+  }
+
   /** Thin box between two points (wires, rails, ropes). */
   beam(a, b, r) {
     const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
@@ -316,16 +472,10 @@ export class Geo {
     }
     if (this.em) g.setAttribute('aEmit', new BufferAttribute(this.em.view(), 4));
     if (this.sw) g.setAttribute('aSway', new BufferAttribute(this.sw.view(), 2));
+    if (this.lf) g.setAttribute('aLeaf', new BufferAttribute(this.lf.view(), 3));
     if (this.anchors) g.userData.anchors = this.anchors;
-    // bounds in one pass (computeBoundingSphere walks the data twice)
-    const p = this.pos.view(), n = this.pos.i;
-    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
-    for (let i = 0; i < n; i += 3) {
-      const x = p[i], y = p[i + 1], z = p[i + 2];
-      if (x < x0) x0 = x; if (x > x1) x1 = x;
-      if (y < y0) y0 = y; if (y > y1) y1 = y;
-      if (z < z0) z0 = z; if (z > z1) z1 = z;
-    }
+    // bounds: kept up as the vertices were written
+    const x0 = this.bx0, y0 = this.by0, z0 = this.bz0, x1 = this.bx1, y1 = this.by1, z1 = this.bz1;
     g.boundingBox = new Box3(new Vector3(x0, y0, z0), new Vector3(x1, y1, z1));
     g.boundingSphere = new Sphere(
       new Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2),

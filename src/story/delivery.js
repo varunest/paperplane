@@ -190,6 +190,7 @@ export function* createHerSceneSteps(ctx) {
     her.pose.headPitch = -0.18 + Math.sin(idleT * 0.17) * 0.08;
     her.pose.headRoll = Math.sin(idleT * 0.13) * 0.05;
     her.pose.sway = Math.sin(idleT * 0.4) * 0.015;
+    her.pose.smile = 0;
   }
 
   function play() {
@@ -279,6 +280,8 @@ export function* createHerSceneSteps(ctx) {
     her.pose.headRoll = -sideSign * smoother(segment(st, 5.6, 6.4)) * 0.27;
     her.pose.headPitch = -smoother(segment(st, 5.6, 6.4)) * 0.12 + Math.sin(segment(st, 4.4, 5.4) * Math.PI * 3) * 0.04;
     her.pose.breath = 1 + Math.sin(segment(st, 5.6, 6.6) * Math.PI) * 1.5;
+    // a smile grows as she reads: a hint at the first lines, warmer with the tilt; her eyes soften
+    her.pose.smile = smoother(segment(st, 4.5, 5.4)) * 0.3 + smoother(segment(st, 5.5, 6.6)) * 0.45;
 
     // near hand: lap -> into the bag -> lift -> hold the letter's edge
     const into = her.toChest(_w.copy(toteTop).addScaledVector(UP, -0.06)).toArray();

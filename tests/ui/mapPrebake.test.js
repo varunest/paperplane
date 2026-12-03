@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 
 // A minimal 2D-canvas stand-in: every context call is a no-op; image data is real.
+const calls = new Map(); // context method -> count (all contexts)
 function fakeCtx() {
   const target = {
     createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
@@ -8,7 +9,10 @@ function fakeCtx() {
     createLinearGradient: () => ({ addColorStop() {} }),
     createRadialGradient: () => ({ addColorStop() {} }),
   };
-  return new Proxy(target, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
+  return new Proxy(target, {
+    get: (t, k) => (k in t ? t[k] : () => { calls.set(k, (calls.get(k) ?? 0) + 1); }),
+    set: (t, k, v) => { t[k] = v; return true; },
+  });
 }
 function fakeEl() {
   return {
@@ -56,3 +60,44 @@ describe('paper map: pre-cut off flight (I2)', () => {
 });
 
 const MAP_COVER = 135;
+
+describe('paper map: the air (R3)', () => {
+  it('inks the winds in view and keeps them drifting (redraws at <= 20 Hz while any is shown); no route dots', async () => {
+    const { Vector3 } = await import('three');
+    const { createPaperMap } = await import('../../src/ui/map.js');
+    const map = createPaperMap(fakeEl());
+    while (idleQueue.length) idleQueue.shift()({ timeRemaining: () => 50 });
+    const pal = { progress: 0.3 };
+    const winds = [
+      { type: 'stream', points: [new Vector3(0, 12, 0), new Vector3(0, 12, -150), new Vector3(42, 12, -150)], radius: 8, strength: 1 },
+      { type: 'thermal', center: new Vector3(-7.5, 0, -58), radius: 8.5, top: 42, strength: 1.9 },
+      { type: 'cross', center: new Vector3(0, 12, -80), halfSize: new Vector3(22, 9, 5), dir: new Vector3(1, 0, 0), strength: 0.8 },
+      { type: 'downdraft', center: new Vector3(5, 0, -120), radius: 8, top: 30, strength: 0.6 },
+    ];
+    let now = 1000;
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const frame = { flying: true, position: { x: 0, y: 27, z: -15.5 }, velocity: { x: 0, y: 0, z: -11 }, s: 15.5, lateral: 0, palette: pal, herPos: { x: 1176, z: -1038 }, winds };
+    map.update(frame);
+    const count = (k) => calls.get(k) ?? 0;
+    const dashes0 = count('setLineDash'), arcs0 = count('arc');
+    // the plane holds still (a hover): the air still animates, at most every 50 ms
+    let draws = 0;
+    for (let k = 0; k < 20; k++) {
+      now += 16;
+      const before = count('drawImage');
+      map.update(frame);
+      if (count('drawImage') > before) draws++;
+    }
+    expect(draws).toBeGreaterThanOrEqual(5);
+    expect(draws).toBeLessThanOrEqual(7); // 320 ms at <= 20 Hz
+    expect(count('setLineDash')).toBeGreaterThan(dashes0); // flowing dashes and the sink's dotted edge
+    expect(count('arc')).toBeGreaterThan(arcs0);           // thermal rings
+    // without winds the still map does not redraw
+    const still = { ...frame, winds: null };
+    map.update(still); now += 60; map.update(still);
+    const d0 = count('drawImage');
+    for (let k = 0; k < 10; k++) { now += 16; map.update(still); }
+    expect(count('drawImage')).toBe(d0);
+    spy.mockRestore();
+  });
+});

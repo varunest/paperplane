@@ -61,53 +61,146 @@ function partGeometry(build) {
   return g;
 }
 
-function pedGeometry() {
-  // forward is -Z; the hip is at y = 0.82
-  return partGeometry((G, part) => {
-    part(3, () => { G.color([0.55, 0.55, 0.6]); G.box(-0.1, 0, 0, -1, 0.08, 0.07, 0, 0.82, null); });
-    part(4, () => { G.color([0.55, 0.55, 0.6]); G.box(0.1, 0, 0, -1, 0.08, 0.07, 0, 0.82, null); });
-    part(0, () => {
-      G.color([1, 1, 1]);
-      G.obox([0, 1.15, 0], [0.22, 0, 0], [0, 0.36, 0], [0, 0, 0.13]);
-      G.obox([-0.27, 1.12, 0], [0.05, 0, 0], [0, 0.3, 0], [0, 0, 0.06]);
-      G.obox([0.27, 1.12, 0], [0.05, 0, 0], [0, 0.3, 0], [0, 0, 0.06]);
-      G.color([0.95, 0.8, 0.68]);
-      G.blob(0, 1.66, 0, 0.12, 0.14, 0.12, 0, 0.05, 2);
-      G.color([0.35, 0.25, 0.2]);
-      G.blob(0, 1.74, 0.02, 0.125, 0.08, 0.13, 0, 0.05, 4); // hair
+// A small person, forward -Z, hip at y = 0.82, about 1.7 m. Parts (aPart, see the props
+// shader): 0 the top (instance colour), 3/4 the legs (swing; legwear tone), 5 skin, 6 hair,
+// 7 own colour, 8 legwear, 9 long hair, 10 skirt, 11 scarf, 12 coat, 13 bun; 1 a tote, 2 an umbrella.
+function person(G, part, opts = {}) {
+  const W = [1, 1, 1];
+  // legs: tapered trouser legs with a crease of shade, shoes
+  if (!opts.seated) {
+    for (const [id, x] of [[3, -0.085], [4, 0.085]]) {
+      part(id, () => {
+        G.color(W);
+        G.tube([[x, 0.86, 0], [x * 1.05, 0.5, 0.005], [x * 1.1, 0.12, 0.01]], [0.08, 0.06, 0.047], 7);
+        G.color([0.14, 0.13, 0.13]);
+        G.obox([x * 1.1, 0.045, -0.035], [0.048, 0, 0], [0, 0.045, 0], [0, 0, 0.11]);
+        G.color([0.35, 0.33, 0.32]);
+        G.obox([x * 1.1, 0.008, -0.035], [0.05, 0, 0], [0, 0.008, 0], [0, 0, 0.115]); // a paler sole
+      });
+    }
+    part(8, () => { G.color(W); G.blob(0, 0.9, 0, 0.165, 0.11, 0.115, 1, 0, 3, null, true); });
+    part(10, () => {
+      G.color(W);
+      G.tube([[0, 0.98, 0], [0, 0.72, 0], [0, 0.5, 0]], [0.16, 0.21, 0.25], 10);
     });
+  }
+  part(0, () => {
+    // the torso: a chest wider than deep, a waist, shoulders; a placket and a hem in shade
+    G.color(W);
+    G.blob(0, 1.27, 0, 0.19, 0.19, 0.11, 1, 0, 5, null, true);
+    G.blob(0, 1.03, 0, 0.155, 0.13, 0.095, 1, 0, 4, null, true);
+    G.blob(0, 1.4, 0, 0.215, 0.07, 0.105, 1, 0, 6, null, true);
+    G.color([0.82, 0.82, 0.82]);
+    G.obox([0, 1.17, -0.105], [0.008, 0, 0], [0, 0.2, 0], [0, 0, 0.006]);
+    G.color([0.7, 0.7, 0.7]);
+    G.tube([[0, 0.94, 0.0], [0, 0.98, 0.0]], [0.16, 0.165], 10);
+    // arms: sleeves with a bend at the elbow
+    G.color(W);
+    for (const s of [-1, 1]) G.tube([[s * 0.2, 1.41, 0], [s * 0.245, 1.15, 0.02], [s * 0.24, 0.92, -0.035]], [0.055, 0.047, 0.042], 6);
+    // a collar
+    G.color([0.9, 0.9, 0.9]);
+    G.tube([[0, 1.45, 0.005], [0, 1.5, 0.01]], [0.075, 0.062], 8);
+  });
+  part(5, () => {
+    // neck, head, nose, ears, hands
+    G.color(W);
+    G.tube([[0, 1.44, 0.01], [0, 1.56, 0.01]], [0.048, 0.045], 6);
+    G.blob(0, 1.655, 0, 0.098, 0.118, 0.108, 1, 0, 7, null, true);
+    G.blob(0, 1.645, -0.104, 0.016, 0.026, 0.022, 0, 0, 8, null, true);
+    for (const s of [-1, 1]) G.blob(s * 0.098, 1.65, 0.008, 0.016, 0.028, 0.02, 0, 0, 9, null, true);
+    G.color([0.85, 0.85, 0.85]);
+    for (const s of [-1, 1]) G.blob(s * 0.24, 0.86, -0.04, 0.035, 0.05, 0.03, 0, 0, 10, null, true);
+  });
+  part(6, () => {
+    // hair: a cap of hair over the crown and the back of the head, a fringe
+    G.color(W);
+    G.blob(0, 1.705, 0.018, 0.106, 0.088, 0.112, 1, 0, 11, null, true);
+    G.blob(0, 1.73, -0.055, 0.085, 0.04, 0.06, 0, 0, 12, null, true);
+  });
+  part(9, () => { G.color(W); G.obox([0, 1.55, 0.065], [0.098, 0, 0], [0, 0.15, 0], [0, 0, 0.045]); G.blob(0, 1.42, 0.07, 0.09, 0.04, 0.04, 0, 0, 13, null, true); });
+  part(13, () => { G.color(W); G.blob(0, 1.73, 0.1, 0.055, 0.05, 0.05, 0, 0, 14, null, true); });
+  part(11, () => {
+    G.color(W);
+    G.tube([[0, 1.44, 0.0], [0, 1.47, 0.0]], [0.09, 0.085], 10);
+    G.obox([0.05, 1.3, -0.12], [0.035, 0, 0], [0, 0.14, 0], [0, 0, 0.012]);
+  });
+  part(12, () => {
+    G.color(W);
+    G.tube([[0, 1.02, 0], [0, 0.82, 0], [0, 0.62, 0]], [0.18, 0.2, 0.215], 10);
+    G.color([0.75, 0.75, 0.75]);
+    G.obox([0, 0.82, -0.205], [0.008, 0, 0], [0, 0.2, 0], [0, 0, 0.006]);
+  });
+}
+
+function pedGeometry() {
+  return partGeometry((G, part) => {
+    person(G, part);
     part(1, () => {
-      // a tote on the shoulder
+      // a canvas tote on the shoulder: a body, a gusset seam, two handles
       G.color([0.85, 0.75, 0.6]);
-      G.obox([0.32, 0.92, 0.02], [0.04, 0, 0], [0, 0.17, 0], [0, 0, 0.17]);
-      G.beam([0.3, 1.08, -0.08], [0.2, 1.5, 0], 0.015);
+      G.obox([0.3, 0.92, 0.02], [0.035, 0, 0], [0, 0.17, 0], [0, 0, 0.16]);
+      G.color([0.7, 0.6, 0.48]);
+      G.obox([0.3, 1.07, 0.02], [0.037, 0, 0], [0, 0.012, 0], [0, 0, 0.162]);
+      G.color([0.6, 0.5, 0.38]);
+      for (const z of [-0.08, 0.1]) G.tube([[0.3, 1.08, z], [0.27, 1.3, z * 0.5], [0.21, 1.42, 0]], [0.01, 0.01, 0.01], 3);
     });
     part(2, () => {
-      // an umbrella, a little tilted
+      // an umbrella, a little tilted: a shaft, ribs, eight panels, a crook handle
       G.color([0.25, 0.22, 0.22]);
-      G.beam([0.22, 1.1, -0.1], [0.12, 2.05, 0.05], 0.015);
+      G.beam([0.24, 1.0, -0.1], [0.12, 2.1, 0.05], 0.012);
+      G.tube([[0.24, 1.0, -0.1], [0.25, 0.94, -0.12], [0.29, 0.93, -0.1]], [0.012, 0.012, 0.012], 3);
+      const c = [0.12, 2.08, 0.05];
       G.color([1, 1, 1]);
-      G.cyl(0.12, 1.85, 0.05, 0.62, 0.04, 0.32, 8);
-      G.cyl(0.12, 1.83, 0.05, 0.62, 0.62, 0.03, 8, false);
+      for (let k = 0; k < 8; k++) {
+        const a0 = (k / 8) * Math.PI * 2, a1 = ((k + 1) / 8) * Math.PI * 2;
+        const p0 = [c[0] + Math.cos(a0) * 0.62, 1.84, c[2] + Math.sin(a0) * 0.62], p1 = [c[0] + Math.cos(a1) * 0.62, 1.84, c[2] + Math.sin(a1) * 0.62];
+        const pm = [c[0] + Math.cos((a0 + a1) / 2) * 0.58, 1.9, c[2] + Math.sin((a0 + a1) / 2) * 0.58];
+        G.tri(c, p0, pm, [0, 1, 0]); G.tri(c, pm, p1, [0, 1, 0]);
+        G.tri([c[0], 2.0, c[2]], p1, p0, [0, -1, 0]);
+      }
     });
   });
 }
 
 function cyclistGeometry() {
-  const G = new Geo({ emit: true });
-  const Pr = { x: 0, y: 0, z: 0, rotY: -Math.PI / 2, variant: 1 };
-  buildStreetProp('bike', Pr, G, null, null); // the bike, side-on along x: turned to face -Z
-  // the rider, leaning into the bars
-  G.color([1, 1, 1]);
-  G.obox([0, 1.22, 0.1], [0.2, 0, 0], [0, 0.32, -0.12], [0, 0.06, 0.12]);
-  G.color([0.5, 0.5, 0.55]);
-  G.beam([-0.1, 0.9, 0.2], [-0.1, 0.55, -0.1], 0.06);
-  G.beam([0.1, 0.9, 0.2], [0.1, 0.42, 0.0], 0.06);
-  G.color([1, 1, 1]);
-  for (const s of [-1, 1]) G.beam([s * 0.22, 1.45, 0.0], [s * 0.22, 1.0, -0.42], 0.04);
-  G.color([0.95, 0.8, 0.68]);
-  G.blob(0, 1.72, -0.08, 0.12, 0.14, 0.12, 0, 0.05, 2);
-  return G.toGeometry();
+  return partGeometry((G, part) => {
+    part(7, () => {
+      const Pr = { x: 0, y: 0, z: 0, rotY: -Math.PI / 2, variant: 1, lod: 1 };
+      buildStreetProp('bike', Pr, G, null, null); // the bike, side-on along x: turned to face -Z
+    });
+    // the rider, leaning into the bars: a torso, arms to the grips, legs to the pedals
+    part(0, () => {
+      G.color([1, 1, 1]);
+      G.blob(0, 1.2, 0.08, 0.18, 0.24, 0.12, 1, 0, 5, null, true);
+      G.blob(0, 1.38, -0.02, 0.2, 0.07, 0.11, 1, 0, 6, null, true);
+      for (const s of [-1, 1]) G.tube([[s * 0.2, 1.38, -0.02], [s * 0.23, 1.18, -0.24], [s * 0.26, 1.02, -0.4]], [0.05, 0.045, 0.04], 6);
+    });
+    part(8, () => {
+      G.color([1, 1, 1]);
+      G.blob(0, 0.98, 0.16, 0.16, 0.1, 0.13, 1, 0, 3, null, true);
+      G.tube([[-0.1, 0.95, 0.15], [-0.11, 0.72, -0.12], [-0.1, 0.4, -0.02]], [0.075, 0.055, 0.045], 6);
+      G.tube([[0.1, 0.95, 0.15], [0.11, 0.62, 0.05], [0.1, 0.32, 0.12]], [0.075, 0.055, 0.045], 6);
+      G.color([0.2, 0.2, 0.2]);
+      G.obox([-0.1, 0.38, -0.06], [0.045, 0, 0], [0, 0.04, 0], [0, 0, 0.1]);
+      G.obox([0.1, 0.3, 0.08], [0.045, 0, 0], [0, 0.04, 0], [0, 0, 0.1]);
+    });
+    part(5, () => {
+      G.color([1, 1, 1]);
+      G.tube([[0, 1.44, -0.05], [0, 1.55, -0.1]], [0.048, 0.045], 6);
+      G.blob(0, 1.64, -0.14, 0.098, 0.115, 0.108, 1, 0, 7, null, true);
+      G.blob(0, 1.62, -0.245, 0.016, 0.026, 0.022, 0, 0, 8, null, true);
+      for (const s of [-1, 1]) G.blob(s * 0.26, 0.99, -0.42, 0.035, 0.035, 0.04, 0, 0, 10, null, true);
+    });
+    part(6, () => { G.color([1, 1, 1]); G.blob(0, 1.69, -0.12, 0.104, 0.08, 0.11, 1, 0, 11, null, true); });
+    part(7, () => {
+      // a helmet over the hair
+      G.color([0.85, 0.82, 0.75]);
+      G.blob(0, 1.71, -0.13, 0.12, 0.085, 0.14, 1, 0, 12, null, true);
+      G.color([0.2, 0.2, 0.22]);
+      G.beam([-0.1, 1.66, -0.2], [-0.08, 1.56, -0.18], 0.008);
+      G.beam([0.1, 1.66, -0.2], [0.08, 1.56, -0.18], 0.008);
+    });
+  });
 }
 
 function tramGeometry() {
@@ -196,6 +289,12 @@ function railGeometry(line) {
   G.color(lin(0x9a948c)).emit([0.012, 0.01, 0.008], 0);
   for (const s of [-0.72, 0.72]) G.box(x + s, (z0 + z1) / 2, 0, -1, Math.abs(z1 - z0) / 2, 0.018, 0.045, 0.05, ['-y']);
   return G.toGeometry();
+}
+
+/** A walker's look (aPed.w): skin, hair colour, legwear, style (short / long hair / skirt / coat and bun), scarf. */
+function lookCode(r) {
+  const sk = Math.floor(r() * 4), hc = Math.floor(r() * 4), lg = Math.floor(r() * 4), st = Math.floor(r() * 4), sc = r() < 0.25 ? 1 : 0;
+  return sk + hc * 4 + lg * 16 + st * 64 + sc * 256;
 }
 
 // ------------------------------------------------------------- the grid
@@ -353,15 +452,19 @@ export function createLife(group, mats) {
     const variant = q < 0.22 ? 1 : q < 0.3 ? 2 : 0; // bag, umbrella, neither
     const speed = rand(0.8, 1.5), stand = r() < 0.12;
     ped.push({ line: null, along: 0, dir: r() < 0.5 ? 1 : -1, side: r() < 0.5 ? 1 : -1, off: r(), speed, stand, phase: r() * 6.28, placed: false });
-    pedAttr.set([variant, r() * 6.28, stand ? 0 : speed * 3.4, 0], i * 4);
+    pedAttr.set([variant, r() * 6.28, stand ? 0 : speed * 3.4, lookCode(r)], i * 4);
     peds.setColorAt(i, CLOTHES[Math.floor(r() * CLOTHES.length)]);
   }
   meshes.push(peds);
 
   // ------------------------------------------------------------ cyclists
-  const cyclists = instanced(cyclistGeometry(), mats.props, CYCLISTS, 'cyclists', true);
+  const cycGeo = cyclistGeometry();
+  const cycAttr = new Float32Array(CYCLISTS * 4);
+  cycGeo.setAttribute('aPed', new InstancedBufferAttribute(cycAttr, 4));
+  const cyclists = instanced(cycGeo, mats.props, CYCLISTS, 'cyclists', true);
   const cyc = [];
   for (let i = 0; i < CYCLISTS; i++) {
+    cycAttr.set([0, 0, 0, lookCode(r) % 64], i * 4); // no long hair or skirts on a bike
     cyc.push({ line: null, along: 0, dir: 1, speed: rand(3.5, 5.5), placed: false });
     cyclists.setColorAt(i, CLOTHES[Math.floor(r() * CLOTHES.length)]);
   }

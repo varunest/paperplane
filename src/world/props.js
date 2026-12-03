@@ -11,10 +11,14 @@ import { at, riverAlong, riverFrame } from './chunks.js';
 import { HER, plazaLayout } from './landmarks.js';
 import { buildStreetProp } from './streetProps.js';
 
-const BARK = lin(0x5a4232);
+/** Build cost of a street prop, in the step counter's units (about 0.1 ms). */
+const STREET_PROP_COST = { bike: 3, cafeSet: 3, planter: 3, busStop: 1.5, tramStop: 1.5, hydrant: 1.2, bench: 1.5, puddle: 0.2, manhole: 0.3 };
+import { buildTree, hedge, plant, BLOOMS } from './flora.js';
+import { blockLayout } from './tiles.js';
+import { blockOf } from './grid.js';
+
 const IRON = lin(0x2f2c2c);
 const LEAF = [0x6f9450, 0x82a457, 0x9cb862, 0x638a48, 0x8fae5a, 0xa8c46c].map(lin);
-const BLOSSOM = [0xf2b8c6, 0xf6d2dc, 0xe89fb4, 0xfbe6ea, 0xf0a6bc].map(lin);
 const FLOWERS = [0xe86a7a, 0xf2c14e, 0xf4f0e8, 0xd36ab0, 0xff9a5c, 0xa77ad8].map(lin);
 const BULB_WARM = lin(0xffc27a);
 const BULB_COLORS = [0xffc27a, 0xff9a8a, 0xa8e0c0, 0xffe08a, 0x9ac0ff].map(lin);
@@ -180,78 +184,21 @@ function ground(chunk, P, rnd) {
 }
 
 // ------------------------------------------------------------------ trees
-export function tree(P, t) {
-  const r = mulberry32(t.seed + 11);
-  const k = t.r / 2.8;
-  P.color(shade(BARK, 1, 0.1, r));
-  const trunkH = t.h - t.r * (t.kind === 'tall' ? 1.6 : 1.1);
-  P.cyl(t.x, t.y, t.z, 0.2 * k + 0.05, 0.12 * k + 0.03, Math.max(1.2, trunkH), 5, false);
-  const pal = t.kind === 'blossom' ? BLOSSOM : LEAF;
-  const colorFn = (hy, rr) => {
-    const c = pal[Math.floor(rr() * pal.length)];
-    // lighter toward the top (sun-kissed), darker underneath
-    return shade(c, 0.95 + 0.45 * Math.min(1, Math.max(0, (hy + t.r) / (2 * t.r))));
-  };
-  // a faint glow so canopies keep their colour at blue hour; plaza trees are
-  // lit warm from below by the string lights
-  P.emit(t.plaza ? shade(lin(0xffb070), 0.008) : shade(pal[0], 0.015), 1);
-  const top = t.y + t.h;
-  const R = t.r;
-  const blobs = [];
-  if (t.kind === 'tall') {
-    for (let i = 0; i < 4; i++) blobs.push([0, top - R * 0.5 - i * R * 0.55, 0, R * (0.45 + i * 0.07), R * 0.7, R * (0.45 + i * 0.07)]);
-  } else if (t.kind === 'wide') {
-    blobs.push([0, top - R * 0.6, 0, R * 1.15, R * 0.5, R * 1.1]);
-    blobs.push([R * 0.5, top - R * 0.3, R * 0.2, R * 0.7, R * 0.42, R * 0.7]);
-    blobs.push([-R * 0.45, top - R * 0.35, -R * 0.3, R * 0.7, R * 0.4, R * 0.7]);
-  } else {
-    blobs.push([0, top - R * 1.0, 0, R * 0.9, R * 0.72, R * 0.9]);
-    blobs.push([(r() - 0.5) * R * 0.5, top - R * 0.45, (r() - 0.5) * R * 0.5, R * 0.62, R * 0.5, R * 0.62]);
-  }
-  // the crown leans and stirs with the breeze (materials.js props shader); taller trees more
-  P.swayK = Math.min(0.45, 0.12 + t.h * 0.025);
-  P.s = [0, r() * 6.28];
-  for (const [ox, y, oz, rx, ry, rz] of blobs) {
-    P.blob(t.x + ox, y, t.z + oz, rx, ry, rz, 1, 0.1, Math.floor(r() * 1e6), colorFn, true);
-  }
-  // layered clumps around the crown break up the silhouette
-  const clumps = t.kind === 'tall' ? 4 : 7;
-  for (let i = 0; i < clumps; i++) {
-    const a = (i / clumps) * Math.PI * 2 + r() * 0.8;
-    const d = R * (t.kind === 'tall' ? 0.45 : 0.75);
-    const y = top - R * (t.kind === 'wide' ? 0.55 : 0.6 + r() * 0.8);
-    const cr = R * (0.38 + r() * 0.12);
-    P.blob(t.x + Math.cos(a) * d, y, t.z + Math.sin(a) * d, cr, cr * 0.85, cr, 0, 0.06, Math.floor(r() * 1e6), colorFn, true);
-  }
-  P.swayK = 0;
-  P.emit(null);
-  if (t.kind === 'blossom') P.anchor('blossoms', [t.x, t.y + t.h - t.r, t.z, t.r]);
+/**
+ * A layout tree into P (flora.js: species, trunk, limbs and a leafy crown).
+ * lod 0: near (full detail), 1 (the default, as the mid-detail tiles call it): a few soft clumps.
+ */
+export function tree(P, t, lod = 1, opts) {
+  buildTree(P, t, lod, opts);
 }
 
 // ------------------------------------------------------------------ lamps
 function lamp(P, L, pools) {
-  const { x, z, dx, dz, h } = L;
-  P.color(IRON);
-  P.cyl(x, 0, z, 0.16, 0.13, 0.5, 6);
-  P.cyl(x, 0.5, z, 0.08, 0.06, h - 0.5, 6, false);
-  if (L.park) {
-    // a lantern on top
-    P.box(x, z, 1, 0, 0.22, 0.22, h, h + 0.08, null);
-    P.color(lin(0xfff0d0)).emit(shade(BULB_WARM, 1.0), 1);
-    P.box(x, z, 1, 0, 0.17, 0.17, h + 0.08, h + 0.62, null);
-    P.emit(null).color(IRON);
-    P.cyl(x, h + 0.62, z, 0.3, 0.02, 0.3, 4);
-    pools.add(x, 0.25, z, 4.2);
-    return;
-  }
-  // arm over the street
-  const ax = x + dx * 1.3, az = z + dz * 1.3;
-  P.beam([x, h - 0.05, z], [ax, h + 0.15, az], 0.045);
-  P.box(ax, az, dx, dz, 0.42, 0.18, h, h + 0.22, null);
-  P.color(lin(0xfff0d0)).emit(shade(BULB_WARM, 1.0), 1);
-  P.box(ax, az, dx, dz, 0.34, 0.13, h - 0.06, h + 0.01, null);
-  P.emit(null);
-  pools.add(ax, 0.17, az, 5.5);
+  // streetProps.js draws the lamp (moulded base, fluted shaft, lantern or swan-neck arm)
+  buildStreetProp('lamp', {
+    x: L.x, y: 0, z: L.z, rotY: Math.atan2(L.dx ?? 0, L.dz ?? 1), variant: 0,
+    opts: { lantern: !!L.park, h: L.h, poolY: L.park ? 0.25 : 0.17 },
+  }, P, null, pools);
 }
 
 // --------------------------------------------------------- overhead lines
@@ -311,64 +258,34 @@ function laundry(P, C, l) {
 // --------------------------------------------------------- small furniture
 function table(P, t) {
   const r = mulberry32(t.seed + 1);
-  const { x, z } = t;
   const top = r() < 0.5 ? lin(0xf2ede4) : lin(0x3f6b5e);
-  P.color(IRON);
-  P.cyl(x, 0, z, 0.25, 0.25, 0.03, 6);
-  P.cyl(x, 0.03, z, 0.035, 0.035, 0.7, 4, false);
-  P.color(top);
-  P.cyl(x, 0.72, z, 0.42, 0.42, 0.04, 10);
-  const chair = lin(0x9a6a44);
-  for (let k = 0; k < 2; k++) {
-    const a = r() * 6.28 + k * Math.PI;
-    const cx = x + Math.cos(a) * 0.75, cz = z + Math.sin(a) * 0.75;
-    const fx = -Math.cos(a), fz = -Math.sin(a);
-    P.color(chair);
-    P.box(cx, cz, fx, fz, 0.2, 0.2, 0.42, 0.47, null);
-    P.box(cx - fx * 0.2, cz - fz * 0.2, fx, fz, 0.03, 0.2, 0.47, 0.9, null);
-    P.color(IRON);
-    P.box(cx, cz, fx, fz, 0.17, 0.17, 0, 0.42, ['-y', '+y']);
-  }
-  if (t.umbrella) {
-    const c = lin([0xc8574a, 0x3f7a6a, 0xe2b04a, 0xf2ede4][Math.floor(r() * 4)]);
-    P.color(lin(0xd8d0c4));
-    P.cyl(x, 0.76, z, 0.03, 0.03, 1.6, 4, false);
-    P.color(c);
-    P.cyl(x, 2.0, z, 1.3, 0.05, 0.45, 8);
-    P.cyl(x, 1.94, z, 1.3, 1.3, 0.06, 8, false);
-  }
-  // a little candle in a jar: always a touch warm, glowing at night
-  P.color(lin(0xffe8c0)).emit(shade(BULB_WARM, 0.8), 1);
-  P.cyl(x + 0.1, 0.76, z - 0.05, 0.045, 0.045, 0.09, 5);
-  P.emit(null);
+  const rotY = r() * 6.28;
+  const umbrella = t.umbrella ? lin([0xc8574a, 0x3f7a6a, 0xe2b04a, 0xf2ede4][Math.floor(r() * 4)]) : null;
+  buildStreetProp('cafeSet', {
+    x: t.x, y: 0, z: t.z, rotY, variant: (t.seed ?? 0) & 1023,
+    opts: { top, chair: lin(0x9a6a44), chairs: 2, umbrella, candle: true },
+  }, P, null, null);
 }
 
 function bench(P, b) {
-  const bx = -b.az, bz = b.ax;
   const f = b.facing || 1; // the sitter looks along f * b-axis
   const wood = b.hers ? lin(0x8a5a38) : lin(0x7a5236);
-  const half = 0.95;
-  // seat slats (her bench catches the string lights: a warm bounce keeps the wood warm, not black)
-  P.color(wood);
-  if (b.hers) P.emit(shade(mixRGB(wood, lin(0xffb878), 0.6), 0.035), 1);
-  for (let k = 0; k < 3; k++) {
-    const o = (k - 1) * 0.15;
-    P.box(b.x + bx * o * f, b.z + bz * o * f, b.ax, b.az, half, 0.06, 0.42, 0.47, null);
+  const rotY = Math.atan2(-b.az, b.ax) + (f < 0 ? Math.PI : 0);
+  buildStreetProp('bench', {
+    x: b.x, y: 0, z: b.z, rotY, variant: 0,
+    // her bench catches the string lights: a warm bounce keeps the wood warm, not black
+    opts: { wood, glow: b.hers ? shade(mixRGB(wood, lin(0xffb878), 0.6), 0.035) : null },
+  }, P, null, null);
+  if (!b.hers && inPark(b.x, b.z)) {
+    // a clipped hedge behind a park bench
+    const bx = -b.az, bz = b.ax;
+    hedge(P, b.x - bx * f * 1.0, 0.2, b.z - bz * f * 1.0, b.ax, b.az, 1.35, 0.32, 0.95, Math.floor(Math.abs(b.x * 7 + b.z * 13)));
   }
-  // backrest (behind the sitter), tilted slightly
-  for (let k = 0; k < 2; k++) {
-    const y0 = 0.6 + k * 0.17;
-    const o = -0.26 - k * 0.03;
-    P.box(b.x + bx * o * f, b.z + bz * o * f, b.ax, b.az, half, 0.03, y0, y0 + 0.12, null);
-  }
-  P.color(IRON);
-  for (const s of [-1, 1]) {
-    const lx = b.x + b.ax * s * (half - 0.12), lz = b.z + b.az * s * (half - 0.12);
-    P.box(lx, lz, b.ax, b.az, 0.035, 0.26, 0, 0.42, null);
-    P.box(lx - bx * 0.25 * f, lz - bz * 0.25 * f, b.ax, b.az, 0.035, 0.03, 0.42, 0.95, null);
-    P.box(lx + bx * 0.02 * f, lz + bz * 0.02 * f, b.ax, b.az, 0.035, 0.24, 0.6, 0.65, null);
-  }
-  P.emit(null);
+}
+
+function inPark(x, z) {
+  const { i, j } = blockOf(x, z);
+  return blockLayout(i, j).kind === 'park';
 }
 
 const TERRACOTTA = lin(0xb4643e);
@@ -384,10 +301,16 @@ const WARM_BOUNCE = lin(0xffb878);
 function planter(P, p, seed) {
   const glow = p.plaza ? 1 : 0;
   const e = (col, k) => (glow ? P.emit(shade(mixRGB(col, WARM_BOUNCE, 0.5), k), 1) : P.emit(null));
+  const bx = -p.az, bz = p.ax;
   P.color(lin(0xb8ab98)); e(lin(0xb8ab98), 0.012);
   P.box(p.x, p.z, p.ax, p.az, p.w / 2 + 0.04, 0.49, 0, 0.1, null);             // plinth
   P.color(TERRACOTTA); e(TERRACOTTA, 0.016);
   P.box(p.x, p.z, p.ax, p.az, p.w / 2, 0.45, 0.1, 0.5, null);                  // trough
+  // panel grooves down its long sides
+  P.color(shade(TERRACOTTA, 0.85));
+  for (let o = -p.w / 2 + 0.5; o < p.w / 2 - 0.3; o += 0.5) {
+    for (const s of [-1, 1]) P.box(p.x + p.ax * o + bx * s * 0.45, p.z + p.az * o + bz * s * 0.45, p.ax, p.az, 0.012, 0.008, 0.16, 0.44, null);
+  }
   P.color(shade(TERRACOTTA, 1.18)); e(TERRACOTTA, 0.03);
   P.box(p.x, p.z, p.ax, p.az, p.w / 2 + 0.03, 0.48, 0.5, 0.56, null);         // lip
   P.color(lin(0x3a2c22)); P.emit(null);
@@ -395,11 +318,13 @@ function planter(P, p, seed) {
   const n = Math.max(2, Math.round(p.w * 1.3));
   for (let k = 0; k < n; k++) {
     const o = (k / (n - 1) - 0.5) * (p.w - 0.5);
-    const leaf = PLANTER_LEAF[k % PLANTER_LEAF.length];
-    P.color(leaf); e(leaf, 0.02);
-    P.blob(p.x + p.ax * o, 0.86, p.z + p.az * o, 0.36, 0.32, 0.32, 0, 0.3, seed + k,
-      (h, rr) => (rr() < 0.3 && h > 0.06 ? FLOWERS[Math.floor(rr() * FLOWERS.length)]
-        : shade(PLANTER_LEAF[Math.floor(rr() * PLANTER_LEAF.length)], 0.8 + 1.4 * Math.max(0, h))));
+    const side = (k % 2 ? 0.12 : -0.12);
+    const leafCol = PLANTER_LEAF[k % PLANTER_LEAF.length];
+    e(leafCol, 0.02);
+    plant(P, p.x + p.ax * o + bx * side, 0.58, p.z + p.az * o + bz * side, {
+      r: 0.34, h: k % 4 === 2 ? 0.55 : 0.42, greens: PLANTER_LEAF, blooms: k % 4 === 2 ? null : BLOOMS, flowers: 6,
+      seed: seed * 13 + k, sway: 0.05, shape: k % 4 === 2 ? 'spiky' : 'mound',
+    });
   }
   P.emit(null);
 }
@@ -434,11 +359,34 @@ function fountain(P, W, f) {
   // the rim is an open ring (outer lip, inner lip, flat top): a capped cylinder
   // here would lid the basin and hide the water (and a letter landing in it)
   rimRing(P, f.x, y + G.rimY0, f.z, f.r + G.lipIn, f.r + G.rimOut, G.rimY1 - G.rimY0, G.seg, 0.14); // inner lip reaches the water
+  // the basin wall: a plinth moulding and pilasters round it
+  P.color(shade(stone, 0.88));
+  P.cyl(f.x, y, f.z, f.r + G.baseOut + 0.06, f.r + G.baseOut + 0.03, 0.12, G.seg * 2, false);
+  P.color(shade(stone, 1.04));
+  const np = 12;
+  for (let k = 0; k < np; k++) {
+    const a = (k / np) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+    const R = f.r + G.baseOut + 0.02;
+    P.box(f.x + ca * R, f.z + sa * R, -sa, ca, 0.09, 0.04, y + 0.12, y + G.rimY0 - 0.02, ['-y']);
+  }
+  // the column: a moulded foot, a shaft with rings, a carved bowl, the upper basin and a finial
   P.color(shade(stone, 0.95));
-  P.cyl(f.x, y, f.z, 0.4, 0.32, 1.3, 8, false);
-  P.cyl(f.x, y + 1.3, f.z, 0.25, 1.15, 0.4, 12);
-  P.cyl(f.x, y + 1.7, f.z, 0.12, 0.1, 0.7, 6, false);
-  P.cyl(f.x, y + 2.4, f.z, 0.1, 0.5, 0.2, 8);
+  P.cyl(f.x, y, f.z, 0.55, 0.45, 0.3, 16, true);
+  P.cyl(f.x, y + 0.3, f.z, 0.4, 0.32, 1.0, 16, false);
+  P.color(shade(stone, 1.06));
+  for (const yy of [0.32, 0.75, 1.18]) P.cyl(f.x, y + yy, f.z, 0.36 - yy * 0.03, 0.36 - yy * 0.03, 0.07, 16, false);
+  P.color(shade(stone, 0.92));
+  P.cyl(f.x, y + 1.3, f.z, 0.25, 0.7, 0.2, 18, false);
+  P.cyl(f.x, y + 1.5, f.z, 0.7, 1.15, 0.2, 18, true);
+  P.color(shade(stone, 1.08));
+  P.cyl(f.x, y + 1.62, f.z, 1.17, 1.17, 0.08, 18, false); // the bowl's lip
+  P.color(shade(stone, 0.95));
+  P.cyl(f.x, y + 1.7, f.z, 0.14, 0.1, 0.7, 10, false);
+  P.cyl(f.x, y + 1.95, f.z, 0.16, 0.16, 0.06, 10, false);
+  P.cyl(f.x, y + 2.4, f.z, 0.1, 0.5, 0.2, 12);
+  P.color(shade(stone, 1.05));
+  P.cyl(f.x, y + 2.6, f.z, 0.42, 0.18, 0.12, 12);
+  P.clump(f.x, y + 2.86, f.z, 0.12, 0.17, 0.12, 0, 0.12, 9, null, null); // the finial: a carved pine cone
   // water: the basin and the upper bowl
   W.color([1, 1, 1]);
   W.cyl(f.x, y + G.water - 0.01, f.z, f.r + 0.2, f.r + 0.2, 0.01, G.seg, true);
@@ -562,23 +510,27 @@ export function* buildPropsSteps(chunk, P, C, W, pools) {
     yield;
   }
   // a cost-weighted step counter: yield once enough work has piled up
+  // (a unit is about 0.1 ms: a lamp 1, a café set 3, a near tree 6)
   let work = 0;
-  const STEP = 12; // about 1 ms of small props (a tree counts 4)
+  const STEP = 9;
   const trees = list(chunk.trees);
+  // a tile dense with trees (the park) gets the lighter near crown: the triangle
+  // count (drawn twice, with the shadow pass) stays near that of a street tile
+  const treeOpts = { lite: trees.length > 48 };
   for (let i = 0; i < trees.length; i++) {
-    tree(P, trees[i]);
-    if ((work += 4) >= STEP) { work = 0; yield; }
+    tree(P, trees[i], 0, treeOpts);
+    if ((work += 6) >= STEP) { work = 0; yield; }
   }
   for (const l of list(chunk.lamps)) { lamp(P, l, pools); if ((work += 1) >= STEP) { work = 0; yield; } }
   for (const l of list(chunk.strings)) { stringLights(P, l); if ((work += 2) >= STEP) { work = 0; yield; } }
   for (const l of list(chunk.laundry)) { laundry(P, C, l); if ((work += 2) >= STEP) { work = 0; yield; } }
-  for (const t of list(chunk.tables)) { table(P, t); if ((work += 1) >= STEP) { work = 0; yield; } }
+  for (const t of list(chunk.tables)) { table(P, t); if ((work += 3) >= STEP) { work = 0; yield; } }
   for (const b of list(chunk.benches)) {
     bench(P, b);
     // her bench sits in a pool of warm light (gentle: the warm-lit paving carries most of
     // it, so the stone's tiles still read instead of washing out to flat beige)
     if (b.hers) pools.add(b.x, 0.06, b.z, 7.5, 0.12);
-    if ((work += 1) >= STEP) { work = 0; yield; }
+    if ((work += 3) >= STEP) { work = 0; yield; }
   }
   for (const l of list(chunk.strings)) {
     if (l.collide) continue;
@@ -587,20 +539,27 @@ export function* buildPropsSteps(chunk, P, C, W, pools) {
   const planters = list(chunk.planters);
   for (let i = 0; i < planters.length; i++) {
     planter(P, planters[i], chunk.index * 100 + i);
-    if ((work += 1) >= STEP) { work = 0; yield; }
+    if ((work += 4) >= STEP) { work = 0; yield; }
   }
   for (const f of list(chunk.fountains)) { fountain(P, W, f); yield; }
   for (const p of list(chunk.poles)) {
     P.color(IRON);
-    P.cyl(p.x, 0, p.z, 0.1, 0.07, p.h, 6, false);
+    P.cyl(p.x, 0, p.z, 0.16, 0.14, 0.12, 8);
+    P.cyl(p.x, 0.12, p.z, 0.1, 0.07, p.h - 0.12, 8, false);
+    P.cyl(p.x, p.h * 0.6, p.z, 0.095, 0.095, 0.05, 8, false);
+    P.cyl(p.x, p.h - 0.08, p.z, 0.09, 0.09, 0.06, 8, false);
     P.blob(p.x, p.h + 0.05, p.z, 0.1, 0.12, 0.1, 0, 0, 1);
   }
   yield;
   // street props from the layout ({kind, x, y, z, rotY, variant}); unknown kinds and bad entries are skipped
   const sp = list(chunk.streetProps);
+  work = 0;
   for (let i = 0; i < sp.length; i++) {
-    if (sp[i] && typeof sp[i] === 'object') buildStreetProp(sp[i].kind, sp[i], P, C, pools);
-    if (i % 8 === 7) yield;
+    if (sp[i] && typeof sp[i] === 'object') {
+      buildStreetProp(sp[i].kind, sp[i], P, C, pools);
+      work += STREET_PROP_COST[sp[i].kind] ?? 1;
+    }
+    if (work >= STEP) { work = 0; yield; }
   }
   if (!own) return;
   yield;
