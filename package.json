@@ -2,6 +2,7 @@
   "name": "paperplane",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Paper Plane: a calm three.js flight of a love letter across a city at golden hour.",
   "type": "module",
   "scripts": {

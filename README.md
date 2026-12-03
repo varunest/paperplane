@@ -1,0 +1,52 @@
+# Paper Plane
+
+![Paper Plane](docs/poster.jpg)
+
+A calm little browser game. A young man folds a love letter into a paper plane and
+throws it from his window at golden hour. You carry it on the wind across the city,
+over streets, rooftops, a park and a river, as the light fades to blue hour, and try
+to land it in her bag on a bench two kilometres away.
+
+**Play it: [paperplane.varunest.com](https://paperplane.varunest.com)**
+
+## Controls
+
+- **Mouse:** move the pointer away from the centre of the screen to steer.
+- **Keyboard:** WASD or the arrow keys.
+- **Touch:** drag from where your finger lands.
+
+Ride the wind: street streams, thermals over rooftops and crosswinds at corners. The
+paper map shows where the wind is.
+
+## How it's made
+
+Everything you see is generated in code with [three.js](https://threejs.org): the
+city, the people, the trees, the light and the music. There are no downloaded models
+or textures. The same city is built every time from a fixed seed.
+
+## Run it locally
+
+```bash
+npm install
+npm run dev
+```
+
+```bash
+npm test
+```
+
+`npm run build` writes the static site to `dist/`.
+
+## Hosting
+
+The site runs on Cloudflare Pages, with two small Pages Functions for anonymous,
+cookie-free play stats and a private stats page. See [docs/hosting.md](docs/hosting.md).
+
+## Trailer
+
+`trailer/` renders the trailer frame by frame from the real game.
+See [trailer/README.md](trailer/README.md).
+
+## License
+
+[MIT](LICENSE)
