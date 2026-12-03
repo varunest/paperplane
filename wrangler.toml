@@ -1,0 +1,17 @@
+# Cloudflare Pages project for Paper Plane (static game + two Pages Functions).
+# Deploy: npm run deploy   (see docs/hosting.md)
+name = "paperplane"
+compatibility_date = "2026-11-01"
+pages_build_output_dir = "dist"
+
+# Anonymous play events (functions/api/e.js writes, functions/api/stats.js reads)
+[[analytics_engine_datasets]]
+binding = "EVENTS"
+dataset = "paperplane_events"
+
+# Non-secret settings for the stats endpoint. Fill these in after creating the
+# Cloudflare Access application for /stats (docs/hosting.md, step 4).
+[vars]
+ACCESS_TEAM_DOMAIN = ""
+ACCESS_AUD = ""
+# Secrets (set with wrangler, never committed): CF_ACCOUNT_ID, CF_API_TOKEN

@@ -4,3 +4,5 @@ dist/
 .claude/settings.local.json
 .superpowers/
 *.log
+.wrangler/
+.dev.vars

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Paper Plane · stats</title>
+  </head>
+  <body>
+    <main class="viz-root" id="stats">
+      <header class="top">
+        <h1>Paper Plane <span>· who's flying</span></h1>
+        <div class="filters" role="group" aria-label="Time range">
+          <button data-days="1">24 h</button>
+          <button data-days="7">7 days</button>
+          <button data-days="30" aria-pressed="true">30 days</button>
+          <button data-days="90">90 days</button>
+        </div>
+      </header>
+      <p class="note" id="status">Loading…</p>
+      <section id="content" hidden></section>
+    </main>
+    <script type="module" src="/src/stats/main.js"></script>
+  </body>
+</html>

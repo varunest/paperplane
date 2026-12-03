@@ -22,6 +22,7 @@ import { streetPose, safeStreetHeight } from './game/restart.js';
 import { CHASE_REST } from './flight/chaseCamera.js';
 import { audioInputFor } from './game/audioInput.js';
 import { createApproachAssist } from './game/approach.js';
+import { createTelemetry, telemetryAllowed } from './telemetry/client.js';
 
 const DELIVERY_RADIUS = 4; // m from her bag that counts as arrived (or abreast of her, s >= HER_DISTANCE)
 const MAX_DT = 1 / 20;     // Review Focus 1: clamp large frame gaps
@@ -61,6 +62,18 @@ let runDistance = 0;           // furthest s reached this run
 let viewS = devStart ?? 0;     // path position that drives palette + streaming
 let palette = paletteAt(progressFromDistance(viewS));
 let progress = loadProgress();
+
+// anonymous play stats (see src/telemetry/client.js): off in dev, on localhost, with ?start=, and under DNT/GPC
+const telemetry = createTelemetry({
+  enabled: telemetryAllowed({ dev: import.meta.env.DEV, hostname: location.hostname, search: location.search, nav: navigator }),
+  returning: progress.best > 0,
+  mobile: matchMedia('(pointer: coarse)').matches,
+});
+telemetry.track('visit');
+let leftOnce = false;
+const onLeave = () => { if (!leftOnce) { leftOnce = true; telemetry.track('leave', { kind: state?.name ?? '' }); } };
+addEventListener('pagehide', onLeave);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') onLeave(); else leftOnce = false; });
 let launchedThisSession = false;
 
 function go(event, ctx = {}) {
@@ -155,6 +168,7 @@ const toTitle = guarded('toTitle', async () => {
     await afterFrames(3); // the rebuild frame renders under the veil
     ui.veil(false);
   }
+  telemetry.track('title');
   await ui.showTitle(progress);
   startRun();
 });
@@ -162,6 +176,7 @@ const toTitle = guarded('toTitle', async () => {
 const startRun = guarded('startRun', async () => {
   if (!go('click')) return;
   runDistance = 0;
+  telemetry.track('throw');
   events.emit('run:launch');
   let pose;
   if (devStart !== null) {
@@ -185,8 +200,10 @@ const startRun = guarded('startRun', async () => {
   if (progress.best === 0) ui.showHint('move the mouse to steer · find the wind');
 });
 
-const onRunEnd = guarded('onRunEnd', async ({ position, surface, normal } = {}) => {
+const onRunEnd = guarded('onRunEnd', async ({ position, surface, normal, reason } = {}) => {
   if (!go('end')) return;
+  // how it ended: a head-on wall hit, else where it came down (street, roof, park, pond, ...)
+  telemetry.track('end', { kind: reason === 'wall' ? 'wall' : (surface ?? 'street'), distance: runDistance });
   audio.cue('crumple');
   const distance = Math.round(runDistance);
   progress = saveRun({ distance, delivered: false }); // save before the vignette plays
@@ -213,6 +230,7 @@ const deliver = guarded('deliver', async () => {
   approachAssist.reset();
   atmosphere.setHerTarget(null); // she's here: her horizon glow eases out (and stays off while keep flying)
   events.emit('run:delivered');
+  telemetry.track('delivered', { distance: Math.max(runDistance, HER_DISTANCE) });
   audio.cue('delivered');
   progress = saveRun({ distance: Math.round(Math.max(runDistance, HER_DISTANCE)), delivered: true });
   // "keep flying" restarts here: let the map pre-cut its ink at this pose, in
@@ -224,6 +242,7 @@ const deliver = guarded('deliver', async () => {
   audio.cue('note');
   ui.hideAll();
   const choice = await ui.showNote({ text: pick(runRand, letters) });
+  telemetry.track('choice', { kind: choice === 'keep' ? 'keep' : 'again' });
   mapFrame.restAt = devRest; // after this run, the next flight starts at the usual place
   if (choice === 'keep' && go('keep')) {
     const pose = keepPose;
