@@ -323,6 +323,24 @@ describe('planVignette', () => {
     expect(makeProbe({ collide: world.collide }).occupied(cam, 0.25)).toBe(false);
   });
 
+  it('wall hit partway up a building: the pigeon scene is on the ground below, not in mid-air', () => {
+    const wall = box(-8, 0, -20, 8, 15, -8); // front face at z = -8
+    const world = fakeWorld([wall]);
+    const L = V(0, 8, -7.6);                // hit the face 8 m up, head on
+    for (const surface of ['balcony', 'roof']) {
+      const plan = planVignette({ world }, 'pigeon', L, surface, V(0, 0, 1), V(0, 0, 1));
+      expect(plan.base.y).toBeLessThan(0.5);
+    }
+  });
+
+  it('a tree landing with no tree to catch the letter plays the pigeon (never a conjured tree)', () => {
+    const world = fakeWorld([]);
+    const plan = planVignette({ world }, 'tree', V(0, 3, 0), 'tree', null, V(0, 0, 1));
+    expect(plan.worldTree).toBe(false);
+    expect(plan.id).toBe('pigeon');
+    expect(plan.base.y).toBeLessThan(0.5);
+  });
+
   it('every scene shot puts its focus where localToWorld says', () => {
     const base = V(5, 0, 5), dir = V(1, 0, 0);
     const p = localToWorld(base, dir, [1, 2, 3]);

@@ -33,7 +33,8 @@ describe('chooseVignette', () => {
       return new Set(Array.from({ length: 200 }, () => chooseVignette(surface, r)));
     };
     expect([...seen('street')].sort()).toEqual(['dog', 'pigeon']);
-    expect([...seen('park')].sort()).toEqual(['dog', 'pigeon', 'tree']);
+    // the tree scene needs a real tree to catch the letter (no tree conjured on a lawn)
+    expect([...seen('park')].sort()).toEqual(['dog', 'pigeon']);
     expect([...seen('tree')]).toEqual(['tree']);
     expect([...seen('water')]).toEqual(['fountain']);
     expect([...seen('fountain')]).toEqual(['fountain']);

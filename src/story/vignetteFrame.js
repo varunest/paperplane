@@ -153,11 +153,17 @@ function* planOf(world, pr, from, id, landing, surface, contactNormal, prefer) {
   if (id === 'windowCleaner') return yield* planCleaner(world, pr, L, ground, contactNormal, pref, from);
   if (id === 'fountain') return yield* planFountain(world, pr, L, ground, surface, pref, from);
   if (id === 'pond') return yield* planPond(world, pr, L, ground, pref, from);
-  if (id === 'tree' && surface === 'tree') {
-    const p = yield* planWorldTree(world, pr, L, pref, from);
+  if (id === 'tree') {
+    // the letter caught in a real tree; with no tree to catch it, a pigeon on the
+    // ground below (a tree built on the spot would pop into view out of nowhere)
+    const p = surface === 'tree' ? yield* planWorldTree(world, pr, L, pref, from) : null;
     if (p) return p;
+    return yield* planGround(world, pr, 'pigeon', L, ground, 'street', pref, from);
   }
-  return yield* planGround(world, pr, id, L, ground, surface, pref, from);
+  // a head-on wall hit (horizontal contact) partway up a building: the letter
+  // flutters down to the ground (a balcony or roof scene would stand in mid-air)
+  const wallHit = contactNormal && Math.abs(contactNormal.y) < 0.5;
+  return yield* planGround(world, pr, id, L, ground, wallHit ? 'street' : surface, pref, from);
 }
 
 function shotOf(id, pick) {

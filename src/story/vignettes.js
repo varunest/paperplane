@@ -18,7 +18,7 @@ export const VIGNETTE_IDS = ['dog', 'pigeon', 'fountain', 'pond', 'windowCleaner
 
 const OPTIONS = {
   street: ['dog', 'pigeon'],
-  park: ['dog', 'pigeon', 'tree'],
+  park: ['dog', 'pigeon'],          // the tree scene needs a real tree (see planOf)
   tree: ['tree'],
   water: ['fountain'],
   fountain: ['fountain'],
@@ -122,6 +122,9 @@ export function playVignetteScene(ctx, id, landing, surface, contactNormal = nul
     try { p = yield* planSteps(); } catch (e) { console.warn('[story] vignette framing fell back:', e); }
     if (!p) p = planVignette({ world: null }, id, L, surface, contactNormal, prefer);
     plan = p;
+    // the plan may swap the scene (a tree landing with no tree to catch the letter
+    // becomes the pigeon): build, caption and report the scene it planned
+    if (p.id && p.id !== id) id = p.id;
     // (stats: the planning frames apart from the building ones)
     Object.assign(stats, { planFrames: stepper.frames, planWorstMs: stepper.worstMs, planWorstStepMs: stepper.worstStepMs, planMs: stepper.totalMs });
     stepper.worstMs = 0; stepper.worstStepMs = 0;

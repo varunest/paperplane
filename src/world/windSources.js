@@ -39,6 +39,7 @@ export const WIND_TUNING = {
   //  with the wall cushion in flight: about 1 comfortable flight in 5 delivers)
   thermalK: 1.73, roofK: 2, streamK: 1, crossK: 1, downK: 1,
   lateBoost: 0.2,                                         // extra street/park thermal strength ramping in over s 900..1800 (dusk fades lift)
+  earlyBoost: 0.6,                                        // extra street thermal strength over the first stretch, fading out over s 400..700: carries new players through the first corner
   thermalOffset: [0.85, 1],                              // × radius: the first stretch's street thermals sit upwind of the throw line...
   teachUntil: 400,                                       // ...up to this s
   thermalRadius: [8.5, 10.5],
@@ -49,7 +50,8 @@ export const WIND_TUNING = {
 /** Street and park thermal strength multiplier at guide s (G-Tune). */
 export function thermalGain(s, T = WIND_TUNING) {
   const k = Math.min(1, Math.max(0, (s - 900) / 900));
-  return T.thermalK * (1 + T.lateBoost * k * k * (3 - 2 * k));
+  const e = 1 - Math.min(1, Math.max(0, (s - 400) / 300));
+  return T.thermalK * (1 + T.lateBoost * k * k * (3 - 2 * k) + (T.earlyBoost ?? 0) * e * e * (3 - 2 * e));
 }
 
 const LIFT_BANDS = (char) => {

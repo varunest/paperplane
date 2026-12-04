@@ -91,7 +91,8 @@ describe('story: every vignette builds, plays and disposes', () => {
       for (let i = 0; i < 60 * 6; i++) story.update(1 / 60, null);
       await flush();
       expect(done.settled).toBe(1);
-      expect(done.value).toBe(id);
+      // this world has no trees: a tree landing there plays the pigeon instead (no conjured tree)
+      expect(done.value).toBe(id === 'tree' ? 'pigeon' : id);
       const pos = flight.plane.position;
       for (const c of [pos.x, pos.y, pos.z]) expect(Number.isFinite(c)).toBe(true);
       story.playLaunch({ skip: true }); // settles and drops the vignette

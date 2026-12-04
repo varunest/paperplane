@@ -16,9 +16,10 @@ export async function onRequestGet({ request, env }) {
 
   const days = new URL(request.url).searchParams.get('days');
   const q = statsQueries(days, env.EVENTS_DATASET || DATASET);
-  const url = `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/analytics_engine/sql`;
+  const account = String(env.CF_ACCOUNT_ID).trim(), token = String(env.CF_API_TOKEN).trim();
+  const url = `https://api.cloudflare.com/client/v4/accounts/${account}/analytics_engine/sql`;
   const run = async (sql) => {
-    const res = await fetch(url, { method: 'POST', body: sql, headers: { authorization: `Bearer ${env.CF_API_TOKEN}` } });
+    const res = await fetch(url, { method: 'POST', body: sql, headers: { authorization: `Bearer ${token}` } });
     if (!res.ok) throw new Error(`analytics query failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
     return (await res.json()).data ?? [];
   };
@@ -26,6 +27,8 @@ export async function onRequestGet({ request, env }) {
     const [sessions, kinds, visits, daily] = await Promise.all([run(q.sessions), run(q.kinds), run(q.visits), run(q.daily)]);
     return json(aggregate({ sessions, kinds, visits, daily }, q.days));
   } catch (err) {
-    return json({ error: String(err.message || err) }, 502);
+    // 500, not 502: Cloudflare replaces a 502 with its own HTML page on a proxied domain.
+    console.error('stats query failed:', err);
+    return json({ error: String(err.message || err) }, 500);
   }
 }
