@@ -8,6 +8,8 @@ function rng(seed) {
 
 export function demoRows(days = 30) {
   const r = rng(1207 + days);
+  const sources = [];
+  const refs = ['direct', 'direct', 'direct', 't.co', 'reddit.com', 'news.ycombinator.com', 'instagram.com', 'google.com', 'linkedin.com'];
   const sessions = [], kindsMap = new Map(), visitsMap = new Map(), dailyMap = new Map();
   const add = (map, key, row, n = 1, t = 0) => {
     const o = map.get(key) ?? { ...row, n: 0, tsum: 0 };
@@ -23,6 +25,8 @@ export function demoRows(days = 30) {
     const rows = { visit: 1, title: 1 };
     const country = countries[Math.floor(r() * r() * countries.length)];
     const dev = r() < 0.3 ? 'mobile' : 'desktop';
+    const tagged = r() < 0.15;
+    sources.push({ sid, ref: refs[Math.floor(r() * refs.length)], us: tagged ? 'newsletter' : '', uc: tagged ? 'december' : '' });
     add(visitsMap, `${country}|${dev}`, { country, device: dev });
     add(dailyMap, `${day}|visit`, { day, e: 'visit' });
     let dmax = 0, state = 'title';
@@ -52,5 +56,5 @@ export function demoRows(days = 30) {
   }
   const daily = [...dailyMap.values()].sort((a, b) => a.day.localeCompare(b.day));
   const visits = [...visitsMap.values()].map(({ country, device, n }) => ({ country, device, n }));
-  return { sessions, kinds: [...kindsMap.values()], visits, daily };
+  return { sessions, kinds: [...kindsMap.values()], visits, daily, sources };
 }

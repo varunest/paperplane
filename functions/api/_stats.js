@@ -16,6 +16,8 @@ export function statsQueries(days, dataset = DATASET) {
       FROM ${dataset} WHERE ${win} AND blob1 IN ('end', 'choice', 'leave', 'delivered') GROUP BY e, kind, bucket LIMIT 10000 FORMAT JSON`,
     visits: `SELECT blob3 AS country, blob4 AS device, SUM(_sample_interval) AS n
       FROM ${dataset} WHERE ${win} AND blob1 = 'visit' GROUP BY country, device LIMIT 10000 FORMAT JSON`,
+    sources: `SELECT index1 AS sid, blob6 AS ref, blob7 AS us, blob8 AS uc
+      FROM ${dataset} WHERE ${win} AND blob1 = 'visit' GROUP BY sid, ref, us, uc LIMIT 100000 FORMAT JSON`,
     daily: `SELECT toStartOfInterval(timestamp, INTERVAL '1' DAY) AS day, blob1 AS e, SUM(_sample_interval) AS n
       FROM ${dataset} WHERE ${win} AND blob1 IN ('visit', 'throw', 'delivered') GROUP BY day, e ORDER BY day LIMIT 10000 FORMAT JSON`,
   };
@@ -25,8 +27,15 @@ const n = (v) => Number(v) || 0;
 const pct = (a, b) => (b > 0 ? Math.round((a / b) * 1000) / 10 : 0);
 const BUCKET_ORDER = ['0', '50', '100', '200', '300', '500', '750', '1000', '1250', '1500', '1750', '2000+'];
 
-/** rows: { sessions, kinds, visits, daily } (arrays of AE JSON rows). */
-export function aggregate({ sessions = [], kinds = [], visits = [], daily = [] }, days = 30) {
+/** How a visit's source is labelled: the utm_source tag wins, then the referring domain. */
+export function sourceLabel({ ref = '', us = '' } = {}) {
+  if (us) return us;
+  if (ref === 'direct') return 'direct';
+  return ref || 'unknown';  // '' = recorded before source tracking began
+}
+
+/** rows: { sessions, kinds, visits, daily, sources } (arrays of AE JSON rows). */
+export function aggregate({ sessions = [], kinds = [], visits = [], daily = [], sources = [] }, days = 30) {
   // per session: which events, how many, the farthest run end
   const per = new Map();
   for (const r of sessions) {
@@ -74,6 +83,28 @@ export function aggregate({ sessions = [], kinds = [], visits = [], daily = [] }
     devices[r.device || 'unknown'] = (devices[r.device || 'unknown'] || 0) + n(r.n);
   }
 
+  // per source: visits, how many of them threw the plane, how many delivered
+  const srcOf = new Map(), campOf = new Map();
+  for (const r of sources) {
+    srcOf.set(r.sid, sourceLabel(r));
+    if (r.uc) campOf.set(r.sid, r.uc);
+  }
+  const bySource = new Map(), byCampaign = new Map();
+  const tally = (map, key, s) => {
+    let o = map.get(key);
+    if (!o) map.set(key, (o = { key, visits: 0, players: 0, delivered: 0 }));
+    o.visits += 1;
+    if (s.ev.throw > 0) o.players += 1;
+    if (s.ev.delivered > 0) o.delivered += 1;
+  };
+  for (const [sid, s] of per) {
+    if (!s.ev.visit) continue;
+    tally(bySource, srcOf.get(sid) ?? 'unknown', s);
+    if (campOf.has(sid)) tally(byCampaign, campOf.get(sid), s);
+  }
+  const rates = (o) => ({ ...o, playRate: pct(o.players, o.visits), deliveryRate: pct(o.delivered, o.visits) });
+  const ranked = (map) => [...map.values()].sort((a, b) => b.visits - a.visits).slice(0, 15).map(rates);
+
   const byDay = new Map();
   for (const r of daily) {
     const day = String(r.day).slice(0, 10);
@@ -102,6 +133,8 @@ export function aggregate({ sessions = [], kinds = [], visits = [], daily = [] }
     choices,
     leaveStates: sortDesc(leaveStates),
     countries: sortDesc(countries).slice(0, 12),
+    sources: ranked(bySource),
+    campaigns: ranked(byCampaign),
     devices,
     daily: [...byDay.values()],
   };

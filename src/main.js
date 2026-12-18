@@ -22,7 +22,7 @@ import { streetPose, safeStreetHeight } from './game/restart.js';
 import { CHASE_REST } from './flight/chaseCamera.js';
 import { audioInputFor } from './game/audioInput.js';
 import { createApproachAssist } from './game/approach.js';
-import { createTelemetry, telemetryAllowed } from './telemetry/client.js';
+import { createTelemetry, telemetryAllowed, trafficSource } from './telemetry/client.js';
 
 const DELIVERY_RADIUS = 4; // m from her bag that counts as arrived (or abreast of her, s >= HER_DISTANCE)
 const MAX_DT = 1 / 20;     // Review Focus 1: clamp large frame gaps
@@ -68,6 +68,7 @@ const telemetry = createTelemetry({
   enabled: telemetryAllowed({ dev: import.meta.env.DEV, hostname: location.hostname, search: location.search, nav: navigator }),
   returning: progress.best > 0,
   mobile: matchMedia('(pointer: coarse)').matches,
+  source: trafficSource({ referrer: document.referrer, search: location.search, hostname: location.hostname }),
 });
 telemetry.track('visit');
 let leftOnce = false;

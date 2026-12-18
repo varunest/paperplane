@@ -8,7 +8,7 @@
 
 /** The events the server accepts, and the "kind" values each may carry. */
 export const EVENTS = Object.freeze({
-  visit: [],            // page loaded
+  visit: [],            // page loaded; carries the traffic source (rf, us, uc)
   title: [],            // the title screen is up (first and after each run)
   throw: [],            // a run starts (the plane is thrown)
   end: [],              // a run ended; kind = landing surface (street, roof, park, pond, river, wall, ...)
@@ -36,6 +36,28 @@ export function telemetryAllowed({ dev = false, hostname = '', search = '', nav 
   return true;
 }
 
+const HOST = /^[a-z0-9.-]{1,64}$/;
+const TAG = /^[a-z0-9._-]{1,32}$/;
+const tag = (v) => { const t = String(v ?? '').trim().toLowerCase().replace(/[\s+]+/g, '-').slice(0, 32); return TAG.test(t) ? t : ''; };
+
+/**
+ * Where this visit came from: the referring site's domain only (never the full
+ * URL), and utm_source / utm_campaign if the link carries them.
+ * rf is 'direct' when there is no outside referrer (typed, bookmarked, an app
+ * that strips it, or a link from the game's own pages).
+ */
+export function trafficSource({ referrer = '', search = '', hostname = '' } = {}) {
+  let rf = 'direct';
+  try {
+    const host = new URL(referrer).hostname.toLowerCase().replace(/^(www|m|l|lm|mobile)\./, '');
+    const own = String(hostname).toLowerCase().replace(/^www\./, '');
+    if (host && host !== own && HOST.test(host)) rf = host;
+  } catch { /* empty or not a URL */ }
+  let q;
+  try { q = new URLSearchParams(search); } catch { q = new URLSearchParams(); }
+  return { rf, us: tag(q.get('utm_source')), uc: tag(q.get('utm_campaign')) };
+}
+
 function randomId() {
   try { return crypto.randomUUID().replace(/-/g, '').slice(0, 16); }
   catch { return Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10); }
@@ -53,6 +75,7 @@ export function createTelemetry({
   now = () => performance.now(),
   returning = false,
   mobile = false,
+  source = null,        // trafficSource(...) for this page load, sent with 'visit'
 } = {}) {
   const sid = randomId();
   const t0 = now();
@@ -75,6 +98,7 @@ export function createTelemetry({
       m: mobile ? 1 : 0,
       b: inRun ? bucketOf(distance) : '',
     };
+    if (e === 'visit' && source) Object.assign(body, { rf: source.rf || 'direct', us: source.us || '', uc: source.uc || '' });
     sent += 1;
     try { send(endpoint, JSON.stringify(body)); } catch { /* telemetry never breaks the game */ }
   }

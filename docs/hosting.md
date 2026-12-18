@@ -86,7 +86,10 @@ endings, completion).
 `src/telemetry/client.js` sends one small event at each of these moments: page
 visit, title shown, plane thrown, run ended (distance, and what it hit), letter
 delivered, the note's choice (keep flying / fly again), and leaving the tab
-(with the game state at that moment). Each event carries a random id made fresh
+(with the game state at that moment). The visit event also carries where the
+visit came from: the referring site's domain only (never the full link), or
+`direct`, plus the `utm_source` and `utm_campaign` tags if the link has them.
+The stats page shows these as "Where visitors come from" and "Campaigns". Each event carries a random id made fresh
 on every page load, so visits can't be linked to each other or to a person. There
 are no cookies and nothing is stored in the browser for this. The server keeps
 the country Cloudflare reports, but never the IP address or user agent.

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createTelemetry, telemetryAllowed, bucketOf } from '../../src/telemetry/client.js';
+import { createTelemetry, telemetryAllowed, bucketOf, trafficSource } from '../../src/telemetry/client.js';
 import { parseEvent } from '../../functions/api/_event.js';
 
 describe('telemetry client', () => {
@@ -52,6 +52,27 @@ describe('telemetry client', () => {
     const ok = createTelemetry({ send: () => sent.push(1) });
     ok.track('hack');
     expect(sent.length).toBe(0);
+  });
+
+  it('reads the traffic source: domain only, utm tags, and direct', () => {
+    const host = 'paperplane.varunest.com';
+    expect(trafficSource({ referrer: 'https://www.reddit.com/r/games/comments/xyz?x=1', search: '', hostname: host }))
+      .toEqual({ rf: 'reddit.com', us: '', uc: '' });
+    expect(trafficSource({ referrer: '', search: '?utm_source=Newsletter&utm_campaign=Dec+2026', hostname: host }))
+      .toEqual({ rf: 'direct', us: 'newsletter', uc: 'dec-2026' });
+    expect(trafficSource({ referrer: `https://${host}/stats`, hostname: host }).rf).toBe('direct');
+    expect(trafficSource({ referrer: 'not a url', search: '?utm_source=<script>', hostname: host })).toEqual({ rf: 'direct', us: '', uc: '' });
+    expect(trafficSource({ referrer: 'https://l.facebook.com/l.php?u=x', hostname: host }).rf).toBe('facebook.com');
+  });
+
+  it('sends the source with the visit only, in a shape the server accepts', () => {
+    const sent = [];
+    const tel = createTelemetry({ send: (u, b) => sent.push(JSON.parse(b)), now: () => 0,
+      source: trafficSource({ referrer: 'https://t.co/abc', search: '?utm_source=x', hostname: 'h' }) });
+    tel.track('visit'); tel.track('title');
+    expect(sent[0]).toMatchObject({ e: 'visit', rf: 't.co', us: 'x', uc: '' });
+    expect(sent[1].rf).toBeUndefined();
+    for (const b of sent) expect(parseEvent(JSON.stringify(b))).not.toBeNull();
   });
 
   it('caps a runaway loop', () => {

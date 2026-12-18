@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { aggregate, statsQueries } from '../../functions/api/_stats.js';
+import { aggregate, statsQueries, sourceLabel } from '../../functions/api/_stats.js';
 import { verifyAccess, _resetCertCache } from '../../functions/api/_access.js';
 import { onRequestGet } from '../../functions/api/stats.js';
 import { demoRows } from '../../src/stats/demo.js';
@@ -36,6 +36,23 @@ describe('aggregate', () => {
     visits: [{ country: 'IN', device: 'desktop', n: 2 }, { country: 'US', device: 'mobile', n: 1 }],
     daily: [{ day: '2026-12-01 00:00:00', e: 'visit', n: 3 }, { day: '2026-12-01 00:00:00', e: 'throw', n: 5 }],
   };
+
+  it('breaks visits down by source and campaign, with play and delivery rates', () => {
+    const d = aggregate({ ...rows, sources: [
+      { sid: 'a', ref: 'reddit.com', us: '', uc: '' },
+      { sid: 'b', ref: 'reddit.com', us: '', uc: '' },
+      { sid: 'c', ref: 't.co', us: 'newsletter', uc: 'dec' },
+    ] });
+    expect(d.sources).toEqual([
+      { key: 'reddit.com', visits: 2, players: 1, delivered: 0, playRate: 50, deliveryRate: 0 },
+      { key: 'newsletter', visits: 1, players: 1, delivered: 1, playRate: 100, deliveryRate: 100 },
+    ]);
+    expect(d.campaigns).toEqual([{ key: 'dec', visits: 1, players: 1, delivered: 1, playRate: 100, deliveryRate: 100 }]);
+    // visits recorded before source tracking have no source row, or an empty one
+    expect(aggregate(rows).sources).toEqual([{ key: 'unknown', visits: 3, players: 2, delivered: 1, playRate: 66.7, deliveryRate: 33.3 }]);
+    expect(sourceLabel({ ref: 'direct' })).toBe('direct');
+    expect(sourceLabel({ ref: '' })).toBe('unknown');
+  });
 
   it('computes the headline rates', () => {
     const { totals } = aggregate(rows, 30);
