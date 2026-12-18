@@ -8,6 +8,9 @@ const KINDS = {
   leave: /^[a-z]{0,16}$/,
 };
 const BUCKET = /^(|\d{1,4}|2000\+)$/;
+// traffic source, only on 'visit': referring domain (or 'direct'), utm_source, utm_campaign
+const REF = /^(|direct|[a-z0-9.-]{1,64})$/;
+const TAG = /^[a-z0-9._-]{0,32}$/;
 
 const num = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : 0);
 
@@ -23,6 +26,10 @@ export function parseEvent(raw) {
   if (rule === null ? k !== '' : !rule.test(k)) return null;
   const b = typeof o.b === 'string' ? o.b : '';
   if (!BUCKET.test(b)) return null;
+  const str = (v) => (typeof v === 'string' ? v : '');
+  const rf = str(o.rf), us = str(o.us), uc = str(o.uc);
+  if (!REF.test(rf) || !TAG.test(us) || !TAG.test(uc)) return null;
+  if (o.e !== 'visit' && (rf || us || uc)) return null;
   return {
     sid: o.sid,
     e: o.e,
@@ -33,5 +40,6 @@ export function parseEvent(raw) {
     r: o.r === 1 ? 1 : 0,
     m: o.m === 1 ? 1 : 0,
     b,
+    rf, us, uc,
   };
 }

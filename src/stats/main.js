@@ -67,6 +67,14 @@ function render(d) {
         table(['State', 'Leaves'], d.leaveStates.map((e) => [LEAVE_LABEL[e.key] ?? e.key, fmt(e.n)])))}
     </div>
 
+    ${card('Where visitors come from', 'The site that linked here, or the utm_source tag on the link. "direct" = typed, bookmarked or an app that hides the referrer; "unknown" = visits from before sources were tracked.',
+      bars(d.sources.map((e) => ({ label: e.key, value: e.visits, note: `${e.playRate}% played` }))),
+      table(['Source', 'Visits', 'Played', 'Delivered'], d.sources.map((e) => [e.key, fmt(e.visits), `${e.playRate}%`, `${e.deliveryRate}%`])))}
+
+    ${d.campaigns.length ? card('Campaigns', 'Visits from links tagged with utm_campaign.',
+      bars(d.campaigns.map((e) => ({ label: e.key, value: e.visits, note: `${e.playRate}% played` }))),
+      table(['Campaign', 'Visits', 'Played', 'Delivered'], d.campaigns.map((e) => [e.key, fmt(e.visits), `${e.playRate}%`, `${e.deliveryRate}%`]))) : ''}
+
     ${card('Every day', 'Visits, throws and deliveries per day (UTC).', lineChart(d.daily),
       table(['Day', 'Visits', 'Throws', 'Deliveries'], d.daily.map((r) => [r.day, fmt(r.visit), fmt(r.throw), fmt(r.delivered)])))}
 

@@ -6,7 +6,7 @@ const ok = { sid: 'abcdef0123456789', e: 'end', k: 'roof', n: 2, d: 431, t: 12.5
 
 describe('event intake', () => {
   it('accepts a valid event and clamps numbers', () => {
-    expect(parseEvent(JSON.stringify(ok))).toEqual(ok);
+    expect(parseEvent(JSON.stringify(ok))).toEqual({ ...ok, rf: '', us: '', uc: '' });
     expect(parseEvent(JSON.stringify({ ...ok, d: 1e12, t: -5, n: 3.6 }))).toMatchObject({ d: 100000, t: 0, n: 4 });
   });
 
@@ -17,6 +17,8 @@ describe('event intake', () => {
       { ...ok, e: 'purchase' }, { ...ok, e: '__proto__' },
       { ...ok, k: 'Robert); DROP' }, { ...ok, e: 'visit', k: 'roof' },
       { ...ok, e: 'choice', k: 'maybe' }, { ...ok, b: '12345' },
+      { ...ok, rf: 't.co' }, { ...ok, e: 'visit', k: '', b: '', rf: 'https://t.co/abc' },
+      { ...ok, e: 'visit', k: '', b: '', us: 'A B' }, { ...ok, e: 'visit', k: '', b: '', uc: 'x'.repeat(33) },
     ]) expect(parseEvent(typeof bad === 'string' ? bad : JSON.stringify(bad))).toBeNull();
   });
 
@@ -28,7 +30,16 @@ describe('event intake', () => {
     Object.defineProperty(request, 'cf', { value: { country: 'IN' } });
     const res = await onRequestPost({ request, env });
     expect(res.status).toBe(204);
-    expect(points).toEqual([{ indexes: [ok.sid], blobs: ['end', 'roof', 'IN', 'mobile', '300'], doubles: [2, 431, 12.5, 0] }]);
+    expect(points).toEqual([{ indexes: [ok.sid], blobs: ['end', 'roof', 'IN', 'mobile', '300', '', '', ''], doubles: [2, 431, 12.5, 0] }]);
+  });
+
+  it('stores the traffic source of a visit', async () => {
+    const visit = { ...ok, e: 'visit', k: '', b: '', rf: 'news.ycombinator.com', us: 'newsletter', uc: 'dec-2026' };
+    expect(parseEvent(JSON.stringify(visit))).toMatchObject({ rf: 'news.ycombinator.com', us: 'newsletter', uc: 'dec-2026' });
+    const points = [];
+    const request = new Request('https://x/api/e', { method: 'POST', body: JSON.stringify(visit) });
+    await onRequestPost({ request, env: { EVENTS: { writeDataPoint: (p) => points.push(p) } } });
+    expect(points[0].blobs.slice(5)).toEqual(['news.ycombinator.com', 'newsletter', 'dec-2026']);
   });
 
   it('refuses oversized and invalid bodies, and other methods', async () => {

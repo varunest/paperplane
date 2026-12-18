@@ -24,8 +24,8 @@ export async function onRequestGet({ request, env }) {
     return (await res.json()).data ?? [];
   };
   try {
-    const [sessions, kinds, visits, daily] = await Promise.all([run(q.sessions), run(q.kinds), run(q.visits), run(q.daily)]);
-    return json(aggregate({ sessions, kinds, visits, daily }, q.days));
+    const [sessions, kinds, visits, daily, sources] = await Promise.all([run(q.sessions), run(q.kinds), run(q.visits), run(q.daily), run(q.sources)]);
+    return json(aggregate({ sessions, kinds, visits, daily, sources }, q.days));
   } catch (err) {
     // 500, not 502: Cloudflare replaces a 502 with its own HTML page on a proxied domain.
     console.error('stats query failed:', err);
