@@ -12,5 +12,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.js'],
+    // the world-streaming tests build many city tiles; slower CI runners need more than the 5 s default
+    testTimeout: 30000,
   },
 });
