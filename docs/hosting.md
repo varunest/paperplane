@@ -30,9 +30,22 @@ npm run deploy
 This builds `dist/` and uploads it together with `functions/`. The first deploy
 prints a `*.pages.dev` address you can try right away.
 
-To deploy on every push instead, put the repo on GitHub and connect it in
-**Workers & Pages → paperplane → Settings → Builds**: build command
-`npm run build`, output directory `dist`.
+### Deploy automatically on every merge
+
+`.github/workflows/deploy.yml` runs the tests and deploys to Cloudflare Pages on
+every push to `main` (pull requests get the tests only). You can also start it
+by hand from the repo's **Actions → Deploy → Run workflow**. It needs two
+repository secrets, set once:
+
+1. **Cloudflare → My Profile → API Tokens → Create Token → Custom token**:
+   permission **Account → Cloudflare Pages → Edit**, limited to your account.
+2. **GitHub → the repo → Settings → Secrets and variables → Actions → New
+   repository secret**, twice:
+   - `CLOUDFLARE_API_TOKEN`: the token from step 1
+   - `CLOUDFLARE_ACCOUNT_ID`: your account ID (right-hand side of the Workers &
+     Pages overview page)
+
+Until both are set, the deploy job fails with a message saying so.
 
 ## 3. Use your subdomain
 
