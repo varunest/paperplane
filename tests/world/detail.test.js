@@ -1,7 +1,7 @@
 // G-Detail: rich facades. Optional building fields with defaults, LOD scaling,
 // anchors for life, and build cost per building.
 import { describe, it, expect } from 'vitest';
-import { medianMs, TIMING_SLACK } from '../helpers/timing.js';
+import { medianMs, expectWithinBudget } from '../helpers/timing.js';
 import { Geo } from '../../src/world/builder.js';
 import { buildBuilding, buildBuildingSteps, detailSpec, MATERIALS, ROOF_KINDS } from '../../src/world/buildings.js';
 import { createBreezeField } from '../../src/world/materials.js';
@@ -155,7 +155,7 @@ describe('buildBuilding: detail scales with LOD', () => {
     const best = medianMs(() => build({ ...b, seed: 100 + (k++ % 9) }), { warm: 5, runs: 15 });
     // a maxed-out 9-floor building (every option on), whole. It is no longer one time
     // slice: buildBuildingSteps yields every couple of floors (per-step budget: detailFixes.test.js)
-    expect(best).toBeLessThan(2.5 * TIMING_SLACK); // budget 2.5 ms (PERF_STRICT=1)
+    expectWithinBudget(expect, best, 2.5); // budget 2.5 ms (PERF_STRICT=1)
   });
 });
 

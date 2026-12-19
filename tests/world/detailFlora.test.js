@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { Group } from 'three';
-import { medianMs, TIMING_SLACK } from '../helpers/timing.js';
+import { medianMs, expectWithinBudget } from '../helpers/timing.js';
 import { Geo } from '../../src/world/builder.js';
 import { PoolGeo } from '../../src/world/props.js';
 import { SPECIES, speciesOf, buildTree, plant, pottedPlant, boxPlants, hedge, flower, leaf, grassTuft } from '../../src/world/flora.js';
@@ -113,7 +113,7 @@ describe('flora: trees', () => {
   it('a near tree builds within a time slice', () => {
     const P = new Geo({ emit: true });
     const ms = medianMs(() => buildTree(P, T('round', 9), 0), 7);
-    expect(ms).toBeLessThan(2.5 * TIMING_SLACK);
+    expectWithinBudget(expect, ms, 2.5);
   });
 });
 
