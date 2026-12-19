@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /stats
+Disallow: /api/
+
+Sitemap: https://paperplane.varunest.com/sitemap.xml
