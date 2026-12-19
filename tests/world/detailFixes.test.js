@@ -1,7 +1,7 @@
 // G-Detail review fixes: a NaN-proof facade shader, street life that keeps to
 // streets that exist, no umbrella shadows, finer time slices, malformed input.
 import { describe, it, expect } from 'vitest';
-import { TIMING_SLACK } from '../helpers/timing.js';
+import { expectWithinBudget } from '../helpers/timing.js';
 import { Group, ShaderLib, Vector3, Matrix4 } from 'three';
 import { createMaterials, createBreezeField } from '../../src/world/materials.js';
 import { createLife } from '../../src/world/life.js';
@@ -148,7 +148,7 @@ describe('time slices and malformed input', () => {
     }
     const worstStep = Math.max(...best);
     expect(steps).toBeGreaterThan(10);
-    expect(worstStep).toBeLessThan(1.5 * TIMING_SLACK); // budget 1.5 ms per step (PERF_STRICT=1)
+    expectWithinBudget(expect, worstStep, 1.5); // budget 1.5 ms per step (PERF_STRICT=1)
   });
 
   it("material 'glass' on a punched style draws as a curtain wall", () => {

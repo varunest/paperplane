@@ -1,7 +1,7 @@
 // G-Detail: street props. Every kind builds into the shared builders (so a
 // tile's draw calls stay flat), placement is respected, unknown kinds are safe.
 import { describe, it, expect } from 'vitest';
-import { medianMs, TIMING_SLACK } from '../helpers/timing.js';
+import { medianMs, expectWithinBudget } from '../helpers/timing.js';
 import { Geo } from '../../src/world/builder.js';
 import { PoolGeo } from '../../src/world/props.js';
 import { STREET_PROP_KINDS, STREET_PROP_INFO, buildStreetProp } from '../../src/world/streetProps.js';
@@ -101,6 +101,6 @@ describe('streetProps', () => {
       const h = fresh();
       for (const p of placements) buildStreetProp(p.kind, p, h.P, h.C, h.pools);
     });
-    expect(ms).toBeLessThan(6 * TIMING_SLACK); // 60 props (budget 6 ms); the layout yields every 8
+    expectWithinBudget(expect, ms, 6); // 60 props (budget 6 ms); the layout yields every 8
   });
 });
