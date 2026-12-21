@@ -19,6 +19,7 @@ import { breezeAt } from '../core/breeze.js';
 import { lin, shade, mixRGB } from './builder.js';
 import * as Districts from './districts.js';
 import { APT, WIN_Y0 } from './landmarks.js';
+import { SURF } from './surf.js';
 import { boxPlants, plant, pottedPlant, leaf, buildTree } from './flora.js';
 
 const STYLE = Districts.STYLE ?? { PUNCHED: 0, SHUTTERED: 1, GLASS: 2, SHOP: 3 };

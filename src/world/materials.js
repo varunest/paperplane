@@ -5,10 +5,11 @@
 //            palette.windowGlow), curtain-wall towers and flat roofs
 //            (shaders/facade.js).
 //  props   – vertex-coloured trims, roofs, trees, ground, street furniture,
-//            with a per-vertex emissive (bulbs scale with palette.streetLights).
+//            with a per-vertex emissive (bulbs scale with palette.streetLights) and a
+//            per-vertex surface kind (asphalt, stone, lawn, wood...: shaders/surface.js).
 //  cloth   – laundry and curtains, swaying in the breeze.
-//  water   – river and fountains, gently rippled.
-//  pools   – additive light pools under street lamps at night.
+//  water   – river, pond and fountains (shaders/water.js).
+//  pools   – light under street lamps, strings and shop windows at night (shaders/pools.js).
 //  birds   – instanced silhouettes with flapping wings.
 //  petals  – drifting blossom petals.
 //  smoke   – soft camera-facing chimney wisps (instanced, faded per instance).
@@ -17,13 +18,16 @@
 // refreshed every frame) that the vertex shaders interpolate, so laundry,
 // flags, awnings and tree crowns all lean with the same air the plane feels.
 import {
-  MeshStandardMaterial, MeshBasicMaterial, MeshDepthMaterial, Color, DoubleSide, AdditiveBlending,
+  MeshStandardMaterial, MeshBasicMaterial, MeshDepthMaterial, Color, DoubleSide, CustomBlending, AddEquation, DstColorFactor, OneFactor,
   Vector3, Vector4,
 } from 'three';
 import { breezeAt } from '../core/breeze.js';
 import { noiseTexture } from '../core/noiseTex.js';
 import { CLOTH_PARS, CLOTH_SURFACE, CLOTH_LIGHT } from './shaders/cloth.js';
 import { FACADE_VARYINGS, FACADE_PARS, FACADE_SURFACE, FACADE_NORMAL, FACADE_SPECULAR, FACADE_LIGHT } from './shaders/facade.js';
+import { installSurface } from './shaders/surface.js';
+import { installWater } from './shaders/water.js';
+import { installPools } from './shaders/pools.js';
 
 /** Breeze grid: N x N samples, SPACING m apart, centred on the view. */
 export const BREEZE_N = 7;
@@ -356,23 +360,12 @@ if (ppFol > 0.5) {
 #endif
 }
 if (vEmit.a < 1.5) {
-  totalEmissiveRadiance += vEmit.rgb * mix(1.0, 0.12 + uLights * 2.6, vEmit.a);
+  totalEmissiveRadiance += vEmit.rgb * mix(1.0, 0.12 + uLights * 2.6, vEmit.a) * sGlass;
 } else if (vEmit.a > 2.5) {
-  // a falling sheet of water: soft streaks sliding down, a little sky in it
-  float ang = atan(vPW.z - vEmit.b, vPW.x - vEmit.g);
-  float fall = vPW.y * 2.6 + uTime * 2.2;
-  float st = 0.5 + 0.5 * sin(ang * 19.0 + sin(ang * 7.0 + fall * 0.35) * 1.6 + sin(ang * 31.0 - fall * 0.2) * 0.5);
-  float fl = 0.5 + 0.5 * sin(fall * 1.7 + ang * 9.0 + st * 2.0);
-  float glint = smoothstep(0.55, 1.0, st) * (0.3 + 0.7 * fl);
-  totalEmissiveRadiance += (mix(uSkyTop, uSky, 0.6) * 0.45 + vec3(0.62, 0.8, 0.86) * 0.3) * vEmit.r * (0.32 + 0.6 * glint);
-} else {
-  // a puddle / wet stone: the sky mirrored at grazing angles, lamp glints at dusk
-  vec3 Vw = normalize(cameraPosition - vPW);
-  float fres = 0.15 + 0.85 * pow(1.0 - clamp(Vw.y, 0.0, 1.0), 3.0);
-  float rip = 0.5 + 0.5 * sin(vPW.x * 3.1 + vPW.z * 2.3);
-  totalEmissiveRadiance += mix(uSkyTop, uSky, 0.55 + 0.25 * rip) * fres * 0.5 * vEmit.g
-    + vec3(1.0, 0.72, 0.42) * uLights * vEmit.r * (0.6 + 0.6 * fres);
+  // the fountain's falling water (its strands: shaders/surface.js): light caught inside it
+  totalEmissiveRadiance += (uSkyTop * 0.5 + uSky * 0.5) * diffuseColor.rgb * 0.22;
 }`);
+    installSurface(sh, U); // what everything else is made of (ground, street furniture, roofs)
   };
   props.customProgramCacheKey = () => 'pp-props-6';
   // shadows from foliage cards follow the cut leaves, not the cards: a depth
@@ -430,73 +423,19 @@ vClothP = position;
   cloth.customProgramCacheKey = () => 'pp-cloth-3';
 
   // ----------------------------------------------------------------- water
-  const water = new MeshStandardMaterial({ color: 0x3a5a6a, roughness: 0.1, metalness: 0.15 });
-  water.onBeforeCompile = (sh) => {
-    sh.uniforms.uTime = U.uTime;
-    sh.uniforms.uSky = U.uSky;
-    sh.uniforms.uSkyTop = U.uSkyTop;
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', `#include <common>
-varying vec3 vWPosW;`)
-      .replace('#include <fog_vertex>', `#include <fog_vertex>
-vWPosW = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>
-uniform float uTime;
-uniform vec3 uSky;
-uniform vec3 uSkyTop;
-varying vec3 vWPosW;
-float wRipple = 0.0;`)
-      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
-{
-  vec2 p = vWPosW.xz;
-  float a = sin(p.x * 0.9 + uTime * 0.8) + sin(p.y * 1.3 - uTime * 0.6) * 0.7 + sin((p.x + p.y) * 2.3 + uTime * 1.4) * 0.35;
-  float b = cos(p.y * 0.8 + uTime * 0.7) + cos(p.x * 1.7 - uTime * 0.9) * 0.6 + cos((p.x - p.y) * 2.9 + uTime * 1.1) * 0.3;
-  vec3 wn = normalize(vec3(a * 0.05, 1.0, b * 0.05));
-  normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
-  wRipple = a * 0.5 + b * 0.5;
-}`)
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-{
-  // the sky, mirrored: strongest at grazing angles, broken up by ripples
-  vec3 Vw = normalize(cameraPosition - vWPosW);
-  float fres = 0.2 + 0.8 * pow(1.0 - clamp(Vw.y, 0.0, 1.0), 3.0);
-  float band = 0.5 + 0.5 * sin(vWPosW.x * 0.35 + vWPosW.z * 0.21 + wRipple * 1.4);
-  vec3 sky = mix(uSkyTop, uSky, clamp(0.35 + band * 0.4 + wRipple * 0.08, 0.0, 1.0));
-  totalEmissiveRadiance += sky * fres * 0.55 + uSky * pow(max(wRipple, 0.0) * 0.55, 6.0) * 0.6;
-}`);
-  };
-  water.customProgramCacheKey = () => 'pp-water-1';
+  const water = new MeshStandardMaterial({ color: 0x16302c, roughness: 0.05, metalness: 0 });
+  water.onBeforeCompile = (sh) => installWater(sh, U, BREEZE_GLSL);
+  water.customProgramCacheKey = () => 'pp-water-2';
 
   // ----------------------------------------------------------- light pools
+  // multiplies the ground it lies on (dst * (1 + src)): see shaders/pools.js
   const pools = new MeshBasicMaterial({
-    color: 0xffb870, transparent: true, blending: AdditiveBlending, depthWrite: false, fog: false,
+    color: 0xffc266, transparent: true, depthWrite: false, fog: false, toneMapped: false,
+    blending: CustomBlending, blendEquation: AddEquation, blendSrc: DstColorFactor, blendDst: OneFactor,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
-  pools.onBeforeCompile = (sh) => {
-    sh.uniforms.uLights = U.uLights;
-    sh.uniforms.uFogDensity = U.uFogDensity;
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', `#include <common>
-attribute vec3 aPool;
-varying vec3 vPool;
-varying float vDist;`)
-      .replace('#include <project_vertex>', `#include <project_vertex>
-vPool = aPool;
-vDist = -mvPosition.z;`);
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>
-uniform float uLights;
-uniform float uFogDensity;
-varying vec3 vPool;
-varying float vDist;`)
-      .replace('vec4 diffuseColor = vec4( diffuse, opacity );', `
-float r2 = dot(vPool.xy, vPool.xy);
-float fall = exp(-r2 * 2.6) * (1.0 - r2) * (1.0 - r2) * step(r2, 1.0);
-float fogD = uFogDensity * vDist; float fogK = exp(-fogD * fogD);
-vec4 diffuseColor = vec4(diffuse * fall * uLights * 0.6 * vPool.z * fogK, 1.0);`);
-  };
-  pools.customProgramCacheKey = () => 'pp-pools-2';
+  pools.onBeforeCompile = (sh) => installPools(sh, U);
+  pools.customProgramCacheKey = () => 'pp-pools-3';
 
   // ----------------------------------------------------------------- birds
   const birds = new MeshStandardMaterial({ color: 0x3a3440, roughness: 1, side: DoubleSide });
@@ -588,7 +527,7 @@ vec4 diffuseColor = vec4(diffuse, opacity * soft * soft * vFade);`);
         smoke.opacity = 0.5 - 0.2 * (palette.windowGlow ?? 0);
       }
       if (palette.skyHorizon && palette.fogColor) {
-        water.color.copy(palette.skyTop).lerp(tmp.setHex(0x1d3a48), 0.7);
+        water.color.copy(palette.skyTop).lerp(tmp.setHex(0x1c443e), 0.9); // the body of the water: green, dark
       }
     },
     dispose() { for (const m of all) m.dispose(); },

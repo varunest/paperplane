@@ -10,7 +10,7 @@
 // The breeze grid in materials.js is re-centred on the view here every frame.
 import {
   InstancedMesh, InstancedBufferAttribute, BufferGeometry, BufferAttribute, Float32BufferAttribute,
-  Matrix4, Quaternion, Vector3, Euler, Color, DynamicDrawUsage, Mesh, PlaneGeometry,
+  Matrix4, Quaternion, Vector3, Euler, Color, DynamicDrawUsage, PlaneGeometry,
 } from 'three';
 import { rngFor } from '../core/rng.js';
 import { CORRIDOR_HALF_WIDTH } from '../core/config.js';
@@ -278,18 +278,7 @@ function petalGeometry() {
   return g;
 }
 
-function railGeometry(line) {
-  const G = new Geo({ emit: true });
-  const { x, z0, z1 } = line;
-  G.color(lin(0x4a4744));
-  for (const s of [-0.72, 0.72]) {
-    G.box(x + s, (z0 + z1) / 2, 0, -1, Math.abs(z1 - z0) / 2, 0.05, 0.02, 0.045, ['-y']);
-  }
-  // a soft sheen where the wheels polish the steel
-  G.color(lin(0x9a948c)).emit([0.012, 0.01, 0.008], 0);
-  for (const s of [-0.72, 0.72]) G.box(x + s, (z0 + z1) / 2, 0, -1, Math.abs(z1 - z0) / 2, 0.018, 0.045, 0.05, ['-y']);
-  return G.toGeometry();
-}
+// (the tram's rails are drawn into the road by its surface: shaders/surface.js)
 
 /** A walker's look (aPed.w): skin, hair colour, legwear, style (short / long hair / skirt / coat and bun), scarf. */
 function lookCode(r) {
@@ -475,12 +464,8 @@ export function createLife(group, mats) {
   const TL = TRAM_LINE ?? { n: 0, z0: -40, z1: -520 }; // the layout's line (tram stops sit along it)
   const tramLine = { x: Grid.zStreetX ? Grid.zStreetX(TL.n ?? 0) : 0, z0: TL.z0, z1: TL.z1 };
   const tram = instanced(tramGeometry(), mats.props, 1, 'tram', true);
-  const rails = new Mesh(railGeometry(tramLine), mats.props);
-  rails.name = 'tram-rails';
-  rails.receiveShadow = true;
-  rails.matrixAutoUpdate = false;
   const tramState = { z: rand(tramLine.z1, tramLine.z0), dir: -1, wait: 0 };
-  meshes.push(tram, rails);
+  meshes.push(tram);
 
   // --------------------------------------------------------------- boats
   const boats = instanced(boatGeometry(), mats.props, BOATS, 'boats', true);
