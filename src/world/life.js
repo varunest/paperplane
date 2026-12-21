@@ -22,7 +22,7 @@ import { buildStreetProp } from './streetProps.js';
 import { TRAM_LINE } from './tiles.js';
 
 const CARS = 30, PEDS = 72, CYCLISTS = 10, BOATS = 4, FLOCKS = 4, PER_FLOCK = 9, PIGEONS = 30, PETALS = 280;
-const SMOKE_CHIMNEYS = 12, PUFFS = 5;
+const SMOKE_CHIMNEYS = 12, PUFFS = 9;
 const RANGE = 230;           // m around the view where street life lives
 const PAINT = [0xc8574a, 0x3f6b8a, 0xe8e0d0, 0x2f3438, 0x6a8a5a, 0xe2b04a, 0x8a4a5a, 0x9fb4c4, 0xd98b6a].map((h) => new Color(h));
 const CLOTHES = [0x2f3a5a, 0x8a4a3a, 0xc8a04a, 0x5a6a4a, 0xe8dcc8, 0x6a3a4a, 0x3a3a3a, 0x9a6a8a, 0x4a6a7a, 0xc8574a, 0xe2b04a].map((h) => new Color(h));
@@ -268,13 +268,19 @@ function pigeonGeometry() {
   return g;
 }
 
+/** A flat grid, x across -1..1, y base 0 .. tip 1; the petals material bends it into a cupped petal. */
 function petalGeometry() {
+  const NU = 4, NV = 4, pos = [], idx = [];
+  for (let j = 0; j <= NV; j++) for (let i = 0; i <= NU; i++) pos.push(-1 + (2 * i) / NU, j / NV, 0);
+  for (let j = 0; j < NV; j++) {
+    for (let i = 0; i < NU; i++) {
+      const a = j * (NU + 1) + i, b = a + NU + 1;
+      idx.push(a, a + 1, b, a + 1, b + 1, b);
+    }
+  }
   const g = new BufferGeometry();
-  g.setAttribute('position', new Float32BufferAttribute([
-    -0.045, 0, -0.03, 0.045, 0, -0.03, 0.05, 0, 0.025,
-    -0.045, 0, -0.03, 0.05, 0, 0.025, -0.04, 0, 0.03,
-  ], 3));
-  g.computeVertexNormals();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
   return g;
 }
 
@@ -525,12 +531,18 @@ export function createLife(group, mats) {
   const fadeAttr = new InstancedBufferAttribute(fade, 1);
   fadeAttr.setUsage(DynamicDrawUsage);
   smokeGeo.setAttribute('aFade', fadeAttr);
+  const curl = new Float32Array(SMOKE_CHIMNEYS * PUFFS * 4); // turn, age, noise offset (see materials.js)
+  const curlAttr = new InstancedBufferAttribute(curl, 4);
+  curlAttr.setUsage(DynamicDrawUsage);
+  smokeGeo.setAttribute('aSmoke', curlAttr);
   const smoke = instanced(smokeGeo, mats.smoke ?? mats.petals, SMOKE_CHIMNEYS * PUFFS, 'chimney-smoke');
   smoke.renderOrder = 3;
   meshes.push(smoke);
 
   // --------------------------------------------------------------- petals
-  const petals = instanced(petalGeometry(), mats.petals, PETALS, 'petals');
+  const petalGeo = petalGeometry();
+  petalGeo.setAttribute('aSeed', new InstancedBufferAttribute(Float32Array.from({ length: PETALS }, (_, i) => (i * 0.618034) % 1), 1));
+  const petals = instanced(petalGeo, mats.petals, PETALS, 'petals');
   const petal = [];
   for (let i = 0; i < PETALS; i++) {
     petal.push({ x: 0, y: 0, z: 0, rx: rand(0.5, 2.5), ry: rand(0.5, 2.5), ph: r() * 6.28, fall: rand(0.25, 0.6), sway: rand(0.3, 0.9), placed: false });
@@ -848,20 +860,24 @@ export function createLife(group, mats) {
           const w = breezeAt(c[0], c[2]);
           const push = 1.2 + 4.5 * w.strength * (0.6 + w.gust);
           for (let k = 0; k < PUFFS; k++) {
-            const age = (time * 0.11 * (0.8 + c[3] * 0.4) + k / PUFFS + c[0] * 0.013) % 1;
-            const rise = age * 3.6 * c[3];
+            const turn = time * 0.085 * (0.8 + c[3] * 0.4) + k / PUFFS + c[0] * 0.013;
+            const age = turn % 1, gen = Math.floor(turn) + k * 7 + ci * 13; // a new shape every time round
+            const rise = c[3] * 4.4 * age * (1.25 - 0.45 * age); // hot and quick at first, then it slackens
             const lean = age * age * push * 2.2;
-            const wob = Math.sin(time * 0.8 + k * 2.1 + c[2]) * 0.25 * age;
+            const wob = Math.sin(time * 0.5 - age * 5 + c[2]) * 0.4 * age; // one lazy S along the whole plume
             _p.set(c[0] + w.x * lean - w.z * wob, c[1] + rise, c[2] + w.z * lean + w.x * wob);
-            const sc = 0.28 + age * 1.5;
+            const sc = 0.24 + 1.9 * Math.pow(age, 0.8);
             smoke.setMatrixAt(n, _m.compose(_p, _q.identity(), _s.set(sc, sc, sc)));
-            fade[n] = Math.min(1, age * 6) * (1 - age) * (1 - age) * 0.7;
+            fade[n] = Math.min(1, age * 9) * (1 - age) * (1 - age);
+            const o = n * 4;
+            curl[o] = gen * 2.4 + age * (gen % 2 ? 0.9 : -0.9); curl[o + 1] = age;
+            curl[o + 2] = (gen * 0.371) % 1; curl[o + 3] = (gen * 0.617) % 1;
             n++;
           }
         }
         for (; n < SMOKE_CHIMNEYS * PUFFS; n++) { smoke.setMatrixAt(n, HIDE); fade[n] = 0; }
         smoke.instanceMatrix.needsUpdate = true;
-        fadeAttr.needsUpdate = true;
+        fadeAttr.needsUpdate = curlAttr.needsUpdate = true;
       }
 
       // petals: shed by blossom crowns, carried by the breeze, tumbling down
@@ -870,12 +886,16 @@ export function createLife(group, mats) {
         if (!p.placed || far(p.x, p.z)) placePetal(p, true);
         const w = breezeAt(p.x, p.z);
         const carry = 0.5 + 2.4 * w.strength * (0.6 + w.gust);
-        const sw = Math.sin(time * 0.9 + p.ph) * p.sway;
+        // it swings from side to side as it sinks, tilting into each swing, and now and
+        // then, more often in a gust, turns right over
+        const beat = time * (1.1 + 0.35 * p.rx) + p.ph;
+        const sw = Math.sin(beat) * p.sway;
         p.x += (w.x * carry - w.z * sw) * dt;
         p.z += (w.z * carry + w.x * sw) * dt;
-        p.y -= p.fall * (1 - 0.5 * w.gust) * dt;
+        p.y -= p.fall * (0.55 + 0.9 * Math.cos(beat) ** 2) * (1 - 0.5 * w.gust) * dt;
         if (p.y < 0.2) placePetal(p, false);
-        _e.set(time * p.rx + p.ph, time * p.ry, Math.sin(time + p.ph) * 0.8);
+        const flip = time * p.ry * 0.35 + p.ph;
+        _e.set(0.35 * Math.sin(beat * 0.6) + flip + 0.8 * Math.sin(flip), p.ph * 5 + time * (p.rx - 1.5) * 0.4, 0.85 * Math.cos(beat));
         _q.setFromEuler(_e);
         petals.setMatrixAt(i, _m.compose(_p.set(p.x, p.y, p.z), _q, _s.set(1, 1, 1)));
       }
