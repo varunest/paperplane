@@ -19,6 +19,7 @@ import { breezeAt } from '../core/breeze.js';
 import { lin, shade, mixRGB } from './builder.js';
 import * as Districts from './districts.js';
 import { APT, WIN_Y0 } from './landmarks.js';
+import { SURF } from './surf.js';
 import { boxPlants, plant, pottedPlant, leaf, buildTree } from './flora.js';
 
 const STYLE = Districts.STYLE ?? { PUNCHED: 0, SHUTTERED: 1, GLASS: 2, SHOP: 3 };
@@ -211,9 +212,10 @@ export function* buildBuildingSteps(b, F, P, C) {
     // roof (inside a parapet on the top tier, a terrace on setbacks)
     const roofRGB = ROOF[Math.floor(r() * ROOF.length)];
     const roofY = last ? wallTop - 0.45 : wallTop;
-    P.color(roofRGB);
+    P.color(roofRGB).surf(SURF.ROOF, b.seed % 3);
     const c00 = C2(-1, -1), c10 = C2(1, -1), c11 = C2(1, 1), c01 = C2(-1, 1);
     P.quad([c00[0], roofY, c00[1]], [c10[0], roofY, c10[1]], [c11[0], roofY, c11[1]], [c01[0], roofY, c01[1]], [0, 1, 0]);
+    P.surf(0);
     if (last) {
       // inner parapet faces
       P.color(darkRGB);
@@ -858,15 +860,18 @@ function roofProps(b, t, cx, cz, roofY, wallTop, spec, P, C, r) {
 }
 
 function waterTank(P, x, z, roofY) {
+  P.surf(SURF.METAL);
   P.color(shade(IRON, 1.2));
   for (const [a, c] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) P.box(x + a * 1.0, z + c * 1.0, 1, 0, 0.08, 0.08, roofY, roofY + 1.7, null);
   P.box(x, z, 1, 0, 1.2, 1.2, roofY + 1.6, roofY + 1.75, null);
-  P.color(TANK);
-  P.cyl(x, roofY + 1.75, z, 1.45, 1.38, 2.6, 10, false);
-  P.color(shade(TANK, 0.7));
-  for (const hy of [0.4, 1.3, 2.2]) P.cyl(x, roofY + 1.75 + hy, z, 1.49, 1.49, 0.08, 10, false);
+  P.color(TANK).surf(SURF.WOOD, 0, 14); // upright staves
+  P.cyl(x, roofY + 1.75, z, 1.45, 1.38, 2.6, 14, false);
+  P.color(shade(IRON, 1.6)).surf(SURF.METAL);
+  for (const hy of [0.4, 1.3, 2.2]) P.cyl(x, roofY + 1.75 + hy, z, 1.49, 1.49, 0.08, 14, false);
   P.color(shade(TANK, 0.6));
-  P.cyl(x, roofY + 4.35, z, 1.55, 0.05, 0.85, 10, false);
+  P.surf(SURF.ROOF);
+  P.cyl(x, roofY + 4.35, z, 1.55, 0.05, 0.85, 14, false);
+  P.surf(0);
 }
 
 function roofGarden(b, t, roofY, pt, spot, near, P, rr, R) {
