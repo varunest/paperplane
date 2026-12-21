@@ -111,7 +111,8 @@ vec4 atmoClouds(vec3 d, vec3 hazeCol, float cosSun) {
   float edge = smoothstep(0.012, 0.075, d.y);
   vec2 sunXZ = normalize(sunDir.xz);
   float s = max(cosSun, 0.0);
-  float phase = 0.5 + 0.35 * pow(s, 3.0) + 1.1 * pow(s, 24.0) + 2.4 * pow(s, 160.0);
+  float p2 = s * s, p4 = p2 * p2, p8 = p4 * p4, p16 = p8 * p8, p32 = p16 * p16, p128 = p32 * p32 * p32 * p32;
+  float phase = 0.5 + 0.35 * p2 * s + 1.1 * p16 * p8 + 2.4 * p128 * p32;
   vec3 rgb = vec3(0.0);
   float tr = 1.0;
 
@@ -133,6 +134,7 @@ vec4 atmoClouds(vec3 d, vec3 hazeCol, float cosSun) {
     float n = cloudThick(p, lod, cover);
     // soft bases; tops rise with the thickness of the cloud under them
     float den = clamp(n - z * 0.75, 0.0, 1.0) * 2.1;
+    if (den <= 0.0) continue; // a gap in the deck
     float a = 1.0 - exp(-den * sig);
     float w = a * tr;
     hit += p * w; hitZ += z * w; hitW += w;
@@ -154,7 +156,7 @@ vec4 atmoClouds(vec3 d, vec3 hazeCol, float cosSun) {
     // seen against the sun, a thick heart is in its own shade
     beam *= 1.0 - 0.72 * (1.0 - tr) * s * s;
     // the silver lining: thin edges between us and the sun pass the light on
-    float rim = 1.0 + 2.2 * tr * pow(s, 8.0);
+    float rim = 1.0 + 2.2 * tr * p8;
     vec3 c = cloudSun * beam * phase * rim;
     c += mix(cloudBelow, cloudAmbient, 0.25 + 0.75 * hitZ);
     // aerial perspective

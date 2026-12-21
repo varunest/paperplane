@@ -482,10 +482,25 @@ if (vEmit.a > 2.5) {
 /**
  * Adds the surfaces to the props material (call it last in onBeforeCompile: it
  * hooks shader chunks the foliage and walker code left in place).
- * Expects vPW, vNW (world position and normal), ppFol, uSky, uSkyTop.
+ * Expects vPW, vNW (world position and normal), uSky, uSkyTop.
+ * cut: the foliage program. Nothing in it has a surface kind: it gets the plain
+ * handling (on bark) and the fountain's veil, and stays short.
  */
-export function installSurface(sh, U) {
+export function installSurface(sh, U, cut = false) {
   sh.uniforms.tNoise = { value: noiseTexture() };
+  if (cut) {
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', 'uniform sampler2D tNoise;\nconst float sGlass = 1.0;\nvoid main() {')
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+if (ppFol < 0.5) {
+  vec3 sAn = abs(vNW);
+  vec4 n = texture2D(tNoise, (sAn.y > 0.6 ? vPW.xz : (sAn.x > sAn.z ? vPW.zy : vPW.xy)) * 0.31);
+  diffuseColor.rgb *= 0.93 + 0.14 * n.r;
+  roughnessFactor = clamp(roughnessFactor + (n.g - 0.5) * 0.16, 0.0, 1.0);
+}
+${SHEET}`);
+    return;
+  }
   sh.uniforms.uGlow = U.uGlow;
   sh.vertexShader = sh.vertexShader
     .replace('#include <common>', '#include <common>\nattribute vec4 aSurf; // what it is made of: see shaders/surface.js\nvarying vec4 vSurf;')
@@ -493,12 +508,11 @@ export function installSurface(sh, U) {
   sh.fragmentShader = sh.fragmentShader
     .replace('void main() {', `${pars()}\nvoid main() {`)
     .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-if (ppFol < 0.5) ppSurface(diffuseColor.rgb, roughnessFactor);
-${SHEET}`)
+ppSurface(diffuseColor.rgb, roughnessFactor);`)
     .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
 metalnessFactor = max(metalnessFactor, sMetal);`)
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-if (vSurf.x > 0.5 && ppFol < 0.5) {
+if (vSurf.x > 0.5) {
   normal = sPerturb(normal, dFdx(sBump), dFdy(sBump));
 #if NUM_DIR_LIGHTS > 0
   // blades of grass stand up: they face a low sun that only skims the ground

@@ -33,6 +33,11 @@ export const fogUniforms = {
   fogHerColor: { value: new SharedVector3(0, 0, 0) },
 };
 
+// x: how much every lit material may leave out: 0 nothing (also the value a material
+// without the uniform reads), 1 reduced, 2 minimal. A uniform, not a define: a drop in
+// quality must not recompile the city's shaders in mid flight.
+export const atmoEco = { value: new SharedVector3(0, 0, 0) };
+
 let installed = false;
 
 export function installFog() {
@@ -125,10 +130,26 @@ export function installFog() {
 #endif
 ` + ShaderChunk.aomap_fragment;
 
+  // A matt surface mirrors nothing you could tell from the light that falls on it: from
+  // roughness 0.85 up the reflection is that light, and the second environment lookup
+  // is left to what shines (from 0.6 on slow devices).
+  ShaderChunk.lights_fragment_maps = ShaderChunk.lights_fragment_maps.replace(
+    'vec3 iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );', /* glsl */`
+    #if defined( ENVMAP_TYPE_PMREM ) && defined( STANDARD )
+      vec3 iblRadiance = iblIrradiance * RECIPROCAL_PI;
+      float atmoMatt = smoothstep( 0.78, 0.86, material.roughness + 0.2 * min( atmoCheap, 1.0 ) );
+      if ( atmoMatt < 1.0 ) iblRadiance = mix( getIBLRadiance( geometryViewDir, geometryNormal, material.roughness ), iblRadiance, atmoMatt );
+    #else
+      vec3 iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );
+    #endif
+`);
+
   installSunShadow();
 
-  Object.assign(UniformsLib.fog, fogUniforms);
+  ShaderChunk.common += '\nuniform vec3 atmoEco;\n#define atmoCheap atmoEco.x\n';
+
+  Object.assign(UniformsLib.fog, fogUniforms, { atmoEco });
   for (const lib of Object.values(ShaderLib)) {
-    if (lib?.uniforms && 'fogColor' in lib.uniforms) Object.assign(lib.uniforms, fogUniforms);
+    if (lib?.uniforms && 'fogColor' in lib.uniforms) Object.assign(lib.uniforms, fogUniforms, { atmoEco });
   }
 }

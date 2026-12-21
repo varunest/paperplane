@@ -113,6 +113,8 @@ export function createAtmosphere(renderer, scene, camera) {
     },
     render(dt) {
       if (quality.sample(dt)) applyQuality(quality.level, quality.renderScale);
+      const frame = post.composer.readBuffer;
+      sky.renderClouds(renderer, scene, camera, frame.width, frame.height);
       post.render(dt);
     },
     resize(w, h) {

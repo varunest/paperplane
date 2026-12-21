@@ -78,12 +78,15 @@ export const FACADE_SURFACE = /* glsl */`
   vec2 wm = flatFace ? (roof ? uv : vWPos.xz) : vec2(roof || indoor ? dot(vWPos, T) : uv.x * bay, vWPos.y);
   vec2 wmW = max(fwidth(wm), vec2(1e-4));
   float px = max(wmW.x, wmW.y);
-  // the shared noise, at four scales (outside every branch: mipmaps need clean derivatives)
+  // the shared noise, at four scales. The mip is ours (the footprint is known), so a tap
+  // can sit in a branch and never costs the several probes of anisotropic filtering
+  float lod = 8.0 + 0.5 * log2(wmW.x * wmW.y);
   vec2 off = vec2(fract(seed * 0.1237), fract(seed * 0.3719));
-  vec4 nBig = texture2D(uNoise, wm * vec2(0.031, 0.037) + off);          // whole patches of wall
-  vec4 nRun = texture2D(uNoise, (flatFace ? wm * 0.11 : wm * vec2(0.31, 0.021)) + off.yx); // rain streaks
-  vec4 nMid = texture2D(uNoise, wm * 0.27 + off);                         // trowel marks, cracks, waves in glass
-  vec4 nFine = texture2D(uNoise, (indoor ? wm * vec2(5.0, style > 5.5 ? 0.4 : 5.0) : wm * 2.3) + off.yx); // grit
+  vec4 nBig = textureLod(uNoise, wm * vec2(0.031, 0.037) + off, lod - 4.9);          // whole patches of wall
+  vec4 nRun = textureLod(uNoise, (flatFace ? wm * 0.11 : wm * vec2(0.31, 0.021)) + off.yx, lod - 3.4); // rain streaks
+  vec4 nMid = textureLod(uNoise, wm * 0.27 + off, lod - 1.9);                         // trowel marks, cracks, waves in glass
+  vec4 nFine = vec4(0.46, 0.5, 0.41, 0.5);                               // grit: its own average from afar
+  if (lod < 5.0) nFine = textureLod(uNoise, (indoor ? wm * vec2(5.0, style > 5.5 ? 0.4 : 5.0) : wm * 2.3) + off.yx, lod + (style > 5.5 ? 0.5 : 1.2));
   float grit = nFine.g - 0.5;
 
   // the sun in the face's axes (x along T, y up, z out of the wall)

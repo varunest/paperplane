@@ -19,9 +19,10 @@
 // refreshed every frame) that the vertex shaders interpolate, so laundry,
 // flags, awnings and tree crowns all lean with the same air the plane feels.
 import {
-  MeshStandardMaterial, MeshBasicMaterial, MeshDepthMaterial, Color, DoubleSide, CustomBlending, AddEquation, DstColorFactor, OneFactor,
+  Mesh, MeshStandardMaterial, MeshBasicMaterial, MeshDepthMaterial, Color, DoubleSide, CustomBlending, AddEquation, DstColorFactor, OneFactor,
   Vector3, Vector4,
 } from 'three';
+import { OCCLUDERS } from '../atmosphere/sky.js';
 import { breezeAt } from '../core/breeze.js';
 import { noiseTexture } from '../core/noiseTex.js';
 import { CLOTH_PARS, CLOTH_SURFACE, CLOTH_LIGHT } from './shaders/cloth.js';
@@ -135,8 +136,17 @@ export function createMaterials() {
   breeze.update(0, 0, 0);
 
   // ---------------------------------------------------------------- facade
+  // Buildings stand in front of buildings, and theirs is the longest shader of the city.
+  // So they are drawn twice: their few triangles as depth alone, then in colour where
+  // they are actually seen (facadeMesh). Made before `facade`: three draws by material id.
+  const facadeDepth = new MeshBasicMaterial({ colorWrite: false, fog: false });
   const facade = new MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 });
+  // both passes must land on the very same depths
+  const invariantPosition = (sh) => { sh.vertexShader = `invariant gl_Position;\n${sh.vertexShader}`; };
+  facadeDepth.onBeforeCompile = invariantPosition;
+  facadeDepth.customProgramCacheKey = () => 'pp-facade-depth-1';
   facade.onBeforeCompile = (sh) => {
+    invariantPosition(sh);
     Object.assign(sh.uniforms, { uTime: U.uTime, uGlow: U.uGlow, uRun: U.uRun, uNoise: { value: noiseTexture() } });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
@@ -149,7 +159,7 @@ vWin = aWin;
 vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
 vWNrm = normalize(mat3(modelMatrix) * objectNormal);`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\n${HASH}\n${FACADE_PARS}`)
+      .replace('#include <common>', `#include <common>\n#define ATMO_LAMBERT\n${HASH}\n${FACADE_PARS}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FACADE_SURFACE}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
 roughnessFactor = fRough;`)
@@ -159,11 +169,15 @@ roughnessFactor = fRough;`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 totalEmissiveRadiance += fEmit;`);
   };
-  facade.customProgramCacheKey = () => 'pp-facade-5';
+  facade.customProgramCacheKey = () => 'pp-facade-6';
 
   // ----------------------------------------------------------------- props
+  // Two programs of one look: `props`, everything solid, and `foliage`, whatever is cut
+  // out (leaves, the fountain's veil) and the bark that goes with it. Only the second
+  // may discard: see tileGeo.js. Neither carries the other's code.
   const props = new MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0 });
-  props.onBeforeCompile = (sh) => {
+  const foliage = new MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0 });
+  const propsProgram = (sh, leaf) => {
     Object.assign(sh.uniforms, {
       uLights: U.uLights, uTime: U.uTime, uBreeze: U.uBreeze, uBreezeO: U.uBreezeO, uSky: U.uSky, uSkyTop: U.uSkyTop,
       uLeafTex: U.uLeafTex, uFolNoise: U.uFolNoise,
@@ -171,25 +185,28 @@ totalEmissiveRadiance += fEmit;`);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 ${BREEZE_GLSL}
-${FOLIAGE_SWAY}
+${leaf ? FOLIAGE_SWAY : ''}
 attribute vec4 aEmit;
 attribute vec2 aSway;   // (amount, phase): tree crowns, awning valances
+${leaf ? `attribute vec3 aLeaf;   // foliage and bark: uv and kind (see shaders/foliage.js)
+varying vec4 vLeaf;     // aLeaf, and how hard the leaves tremble here` : `#ifdef USE_INSTANCING
 attribute float aPart;  // people: which part of the figure this is (see shaders/people.js)
 attribute vec4 aPed;    // per person: (variant, phase, speed, look)
-attribute vec3 aLeaf;   // foliage and bark: uv and kind (see shaders/foliage.js)
 ${PEOPLE_GLSL}
-varying vec4 vLeaf;     // aLeaf, and how hard the leaves tremble here
+#endif`}
 varying vec3 vNW;
 varying vec4 vEmit;
 varying vec3 vPW;`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+${leaf ? '' : `#ifdef USE_INSTANCING
 vec3 ppPersonP = position;
-if (aPed.w > 511.5) ppPerson(ppPersonP, objectNormal, uTime); // pose a walker or a rider`)
+if (aPed.w > 511.5) ppPerson(ppPersonP, objectNormal, uTime); // pose a walker or a rider
+#endif`}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-float ppFlut = 0.0;
+${leaf ? `float ppFlut = 0.0;
 if (aLeaf.z > 0.5) {
   ppFlut = ppFoliageSway(transformed, aSway, aLeaf, (modelMatrix * vec4(transformed, 1.0)).xyz);
-} else if (aSway.x > 0.0) {
+} else ` : ''}if (aSway.x > 0.0) {
   vec3 wp0 = (modelMatrix * vec4(transformed, 1.0)).xyz;
   vec4 br = ppBreeze(wp0.xz);
   float push = br.z * (0.55 + 0.9 * br.w);
@@ -198,9 +215,11 @@ if (aLeaf.z > 0.5) {
   transformed.xz += br.xy * aSway.x * (push * 0.75 + fl * 0.3 * push);
   transformed.y -= aSway.x * push * 0.08;
 }
-if (aPed.w > 511.5) transformed = ppPersonP;`)
+#if defined( USE_INSTANCING ) && ${leaf ? 0 : 1}
+if (aPed.w > 511.5) transformed = ppPersonP;
+#endif`)
       .replace('#include <color_vertex>', `#include <color_vertex>
-#ifdef USE_INSTANCING_COLOR
+#if defined( USE_INSTANCING_COLOR ) && ${leaf ? 0 : 1}
 if (aPart > 2.5) {
   // the instance colour dresses the top (and a coat); skin, hair, legwear and accents
   // take their own tones from aPed.w, so a red jumper never tints a face
@@ -223,7 +242,7 @@ if (aPart > 2.5) {
 #endif`)
       .replace('#include <fog_vertex>', `#include <fog_vertex>
 vEmit = aEmit;
-vLeaf = vec4(aLeaf, ppFlut);
+${leaf ? 'vLeaf = vec4(aLeaf, ppFlut);' : ''}
 vNW = normalize((modelMatrix * vec4(objectNormal, 0.0)).xyz);
 vPW = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     sh.fragmentShader = sh.fragmentShader
@@ -232,18 +251,10 @@ uniform float uLights;
 uniform float uTime;
 uniform vec3 uSky;
 uniform vec3 uSkyTop;
-varying vec4 vLeaf;
 varying vec3 vNW;
 varying vec4 vEmit;
 varying vec3 vPW;
-${LEAF_GLSL}
-${FOLIAGE_PARS}`)
-      .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${FOLIAGE_LIGHT}`)
-      .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>\n${FOLIAGE_SKY}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-ppFoliageColor(diffuseColor.rgb, vLeaf, vPW, vNW, vViewPosition);`)
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-ppFoliageNormal(normal, vViewPosition, faceDirection);`)
+${leaf ? `varying vec4 vLeaf;\n${LEAF_GLSL}\n${FOLIAGE_PARS}` : '#define ATMO_LAMBERT // see atmosphere/shaders/shadow.js'}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 if (vEmit.a < 1.5) {
   totalEmissiveRadiance += vEmit.rgb * mix(1.0, 0.12 + uLights * 2.6, vEmit.a) * sGlass;
@@ -251,11 +262,23 @@ if (vEmit.a < 1.5) {
   // the fountain's falling water (its strands: shaders/surface.js): light caught inside it
   totalEmissiveRadiance += (uSkyTop * 0.5 + uSky * 0.5) * diffuseColor.rgb * 0.22;
 }`);
-    installSurface(sh, U); // what everything else is made of (ground, street furniture, roofs)
+    if (leaf) {
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${FOLIAGE_LIGHT}`)
+        .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>\n${FOLIAGE_SKY}`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+ppFoliageColor(diffuseColor.rgb, vLeaf, vPW, vNW, vViewPosition);`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+ppFoliageNormal(normal, vViewPosition, faceDirection);`);
+    }
+    installSurface(sh, U, leaf); // what everything else is made of (ground, street furniture, roofs)
   };
-  props.customProgramCacheKey = () => 'pp-props-7';
+  props.onBeforeCompile = (sh) => propsProgram(sh, false);
+  foliage.onBeforeCompile = (sh) => propsProgram(sh, true);
+  props.customProgramCacheKey = () => 'pp-props-8';
+  foliage.customProgramCacheKey = () => 'pp-foliage-8';
   // shadows from foliage cards follow the cut leaves, not the cards: a depth
-  // material with the same cut (and sway), put on any props mesh that carries cards
+  // material with the same cut (and sway), for any mesh that wears `foliage`
   const leafDepth = new MeshDepthMaterial();
   leafDepth.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uTime: U.uTime, uBreeze: U.uBreeze, uBreezeO: U.uBreezeO, uLeafTex: U.uLeafTex });
@@ -277,9 +300,6 @@ ${LEAF_GLSL}`)
 if (vLeaf.z > 0.5 && vLeaf.z < 8.5 && ppLeaf(vLeaf).a < 0.5) discard;`);
   };
   leafDepth.customProgramCacheKey = () => 'pp-leaf-depth-3';
-  props.onBeforeRender = (renderer, scene, camera, geometry, object) => {
-    if (object.customDepthMaterial === undefined && geometry.attributes.aLeaf) object.customDepthMaterial = leafDepth;
-  };
 
   // ----------------------------------------------------------------- cloth
   const cloth = new MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: DoubleSide });
@@ -421,11 +441,25 @@ varying vec2 vSUv;`)
   };
   smoke.customProgramCacheKey = () => 'pp-smoke-2';
 
-  const all = [facade, props, cloth, water, pools, birds, petals, smoke, vehicles, vehicleDepth, peopleDepth, decals];
+  const all = [facadeDepth, facade, props, foliage, leafDepth, cloth, water, pools, birds, petals, smoke, vehicles, vehicleDepth, peopleDepth, decals];
+
+  /** A mesh of facades: depth first, then colour; its shadow is drawn once. */
+  function facadeMesh(geometry) {
+    const n = geometry.attributes.position.count;
+    geometry.clearGroups();
+    geometry.addGroup(0, n, 0);
+    geometry.addGroup(0, n, 1);
+    const m = new Mesh(geometry, [facadeDepth, facade]);
+    m.layers.enable(OCCLUDERS); // the sky skips its clouds behind them
+    m.onBeforeShadow = (r, o, c, sc, g, dm, group) => { if (group?.materialIndex === 0) g.setDrawRange(0, 0); };
+    m.onAfterShadow = (r, o, c, sc, g) => { g.setDrawRange(0, Infinity); };
+    return m;
+  }
 
   const tmp = new Color();
   return {
-    facade, props, cloth, water, pools, birds, petals, smoke, vehicles, vehicleDepth, peopleDepth, decals, uniforms: U, breeze,
+    facadeMesh,
+    facade, props, foliage, leafDepth, cloth, water, pools, birds, petals, smoke, vehicles, vehicleDepth, peopleDepth, decals, uniforms: U, breeze,
     /** Re-centre the breeze samples on the view (life.js calls this every frame). */
     updateBreeze(x, z, time) { breeze.update(x, z, time); },
     update(palette, time) {
@@ -441,6 +475,7 @@ varying vec2 vSUv;`)
       if (tint) {
         facade.color.copy(tint);
         props.color.copy(tint);
+        foliage.color.copy(tint);
         cloth.color.copy(tint);
         petals.color.setHex(0xf6c6d0).lerp(tmp.setHex(0xfff2e6), 0.3).multiply(tint);
         // smoke is lit by the sky around it: warm grey by day, slate at blue hour (the

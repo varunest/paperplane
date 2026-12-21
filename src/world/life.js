@@ -198,7 +198,7 @@ function gatherAnchors(group, x, z, range, out) {
   group.traverse((o) => {
     const A = o.geometry?.userData?.anchors;
     if (!A) return;
-    const bs = o.geometry.boundingSphere;
+    const bs = o.geometry.userData.anchorSphere ?? o.geometry.boundingSphere;
     if (bs && Math.hypot(bs.center.x - x, bs.center.z - z) > range + bs.radius) return;
     for (const k in out) if (A[k]) for (const a of A[k]) out[k].push(a);
   });

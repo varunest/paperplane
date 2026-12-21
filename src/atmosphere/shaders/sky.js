@@ -37,7 +37,34 @@ ${HASH_GLSL}
 ${AIR_GLSL}
 ${SCATTER_GLSL}
 ${HER_GLOW_GLSL}
+#ifndef ENV_BAKE
 ${CLOUDS_GLSL}
+uniform sampler2D cloudBuf;  // the clouds, drawn first at half size (sky.js)
+uniform vec2 cloudTexel;     // 1 / size of the frame
+// The buffer holds clouds only where no building stood in front (elsewhere alpha is
+// CLOUD_HOLE): along a roof line, blend just the texels that know the sky.
+vec4 cloudsAt(vec2 uv, vec3 d, vec3 haze, float cosSun) {
+  vec4 c = texture2D(cloudBuf, uv);
+  if (c.a <= 1.001) return c;
+  ivec2 size = textureSize(cloudBuf, 0);
+  vec2 q = uv * vec2(size) - 0.5, f = fract(q);
+  ivec2 i = ivec2(floor(q));
+  float w = 0.0;
+  c = vec4(0.0);
+  for (int k = 0; k < 4; k++) {
+    ivec2 o = ivec2(k & 1, k >> 1);
+    vec4 t = texelFetch(cloudBuf, clamp(i + o, ivec2(0), size - 1), 0);
+    if (t.a > 1.001) continue;
+    float g = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y) + 1e-3;
+    c += t * g; w += g;
+  }
+  return w > 0.0 ? c / w : atmoClouds(d, haze, cosSun); // a gap too narrow for the buffer
+}
+#else
+uniform vec4 cloudParams;
+uniform vec3 cloudSun;
+uniform vec3 cloudAmbient;
+#endif
 
 // clear air, no sun: gradient by height and by angle to the sun
 vec3 skyBase(vec3 d, float sunward) {
@@ -56,7 +83,7 @@ vec3 skyBase(vec3 d, float sunward) {
   // Belt of Venus: a rose band over the earth's own blue shadow
   float anti = 1.0 - smoothstep(0.05, 0.6, sunward);
   float b = (h - 0.17) / 0.085;
-  col += beltCol * exp(-b * b) * anti;
+  if (anti > 0.0) col += beltCol * exp(-b * b) * anti;
   return col;
 }
 
@@ -123,17 +150,23 @@ void main() {
   return;
 #endif
 
+#ifdef CLOUD_PASS
+  gl_FragColor = atmoClouds(d, col, cosA);
+  return;
+#endif
   vec3 hazeCol = col;
 
   // The sun: a small disk with a softer limb, in its aureole. Near the horizon it
   // sinks into the haze: dimmer and redder, never a hole in the skyline.
-  float ang = acos(clamp(cosA, -1.0, 1.0));
-  float low = smoothstep(-0.012, 0.05, h);
-  float disk = 1.0 - smoothstep(sunSize * 0.82, sunSize * 1.08, ang);
-  float r2 = ang * ang;
-  float aur = 1.1 * exp(-ang * 42.0) + 0.3 * exp(-ang * 10.0);
-  vec3 sunLight = sunCol * (disk * mix(1.4, 26.0, low * low) + aur) * smoothstep(-0.02, 0.012, h);
-  sunLight.gb *= mix(vec2(0.5, 0.22), vec2(1.0), smoothstep(-0.01, 0.13, h));
+  vec3 sunLight = vec3(0.0);
+  if (cosA > 0.72) { // the aureole is under 1/1000 beyond 0.77 rad
+    float ang = acos(min(cosA, 1.0));
+    float low = smoothstep(-0.012, 0.05, h);
+    float disk = 1.0 - smoothstep(sunSize * 0.82, sunSize * 1.08, ang);
+    float aur = 1.1 * exp(-ang * 42.0) + 0.3 * exp(-ang * 10.0);
+    sunLight = sunCol * (disk * mix(1.4, 26.0, low * low) + aur) * smoothstep(-0.02, 0.012, h);
+    sunLight.gb *= mix(vec2(0.5, 0.22), vec2(1.0), smoothstep(-0.01, 0.13, h));
+  }
 
   vec3 behind = vec3(0.0);
   if (starAlpha > 0.001 && h > 0.02) {
@@ -153,10 +186,14 @@ void main() {
       float lit = smoothstep(0.0, 0.22, dot(n, toSun));
       behind += vec3(1.0, 0.95, 0.86) * body * (lit * 3.2 + 0.02) * moon.w;
     }
-    behind += vec3(0.8, 0.88, 1.0) * exp((ca - 1.0) * 900.0) * 0.035 * moon.w;
+    if (ca > 0.99) behind += vec3(0.8, 0.88, 1.0) * exp((ca - 1.0) * 900.0) * 0.035 * moon.w;
   }
 
-  vec4 cl = atmoClouds(d, hazeCol, cosA);
+#if !defined( ENV_BAKE ) && !defined( CLOUD_PASS )
+  vec4 cl = cloudsAt(gl_FragCoord.xy * cloudTexel, d, hazeCol, cosA);
+#else
+  vec4 cl = vec4(0.0);
+#endif
   float clear = 1.0 - cl.a;
   col = col * clear + cl.rgb + behind * clear + sunLight * mix(0.1, 1.0, clear * clear);
 
