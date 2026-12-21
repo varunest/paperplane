@@ -8,6 +8,11 @@
 //   A  a distance field of the outline (cut at 0.5): crisp edges close up, and
 //      mipmaps built by hand so every level keeps the coverage of the first (far crowns
 //      neither dissolve nor sparkle)
+// plantAtlas() is its sister for the small plants seen close (planters, sills, flower boxes,
+// hedges), in the same encoding, except that below 0.2 R is green stalk and leaf, so that a
+// flowering spray takes its petals from the vertex colour and stays green below them:
+//   256 px cells:       31 geranium leaves on their stalks   32 a twiggy small-leaved shrub
+//   128 x 256 px cells: 33 a trailing vine   34 lavender   35 small open flowers   36 strap leaves
 // A spray grows from the bottom centre of its cell (0.5, 0) upward. Node-safe, built once.
 import { DataTexture, RGBAFormat, UnsignedByteType, ClampToEdgeWrapping, LinearFilter, LinearMipmapLinearFilter, NoColorSpace } from 'three';
 import { mulberry32 } from '../core/rng.js';
@@ -15,7 +20,7 @@ import { mulberry32 } from '../core/rng.js';
 export const LEAF_ATLAS_SIZE = 512;
 const N = LEAF_ATLAS_SIZE, C = N / 2;
 const SPREAD = 5; // px of distance the alpha channel covers either side of the outline
-let shared = null;
+let shared = null, sharedPlants = null;
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 
@@ -47,21 +52,23 @@ function surface(data, ox, oy, W, H) {
     },
     /**
      * A leaf (a stamp: OVATE or PALM) from (x, y) along (dx, dy) (unit), length L px.
-     * tone 0..1, (tx, tz) its tilt.
+     * tone 0..1, (tx, tz) its tilt; wide < 1 narrows it (seen turned away); green: it is
+     * the green part of a flowering spray (see the header).
      */
-    leaf(stamp, x0, y0, dx, dy, L, tone, tx, tz) {
+    leaf(stamp, x0, y0, dx, dy, L, tone, tx, tz, wide = 1, green = false) {
       const cx = x0 + dx * L * 0.5, cy = y0 + dy * L * 0.5, m = L * 0.55 + 2, k = STAMP / 1.3 / L, h = STAMP / 2;
       const { d: D, vein } = stamp;
       box(cx - m, cy - m, cx + m, cy + m, (x, y) => {
         const px = x - x0, py = y - y0;
         const s = px * dy - py * dx; // across; along runs up the stamp
-        const u = (s * k + h) | 0, v = ((px * dx + py * dy) * k + STAMP * 0.115) | 0;
+        const u = ((s * k) / wide + h) | 0, v = ((px * dx + py * dy) * k + STAMP * 0.115) | 0;
         if (u < 0 || v < 0 || u >= STAMP || v >= STAMP) return;
-        const o = v * STAMP + u, d = D[o] * L;
+        const o = v * STAMP + u, d = D[o] * L * wide;
         if (d < -3) return;
         // the two halves fold a little along the midrib
         const f = s > 0 ? 0.13 : -0.13;
-        put(x, y, d, Math.min(0.97, Math.max(0.24, tone * vein[o])), clamp01(tx + dy * f), clamp01(tz - dx * f));
+        const c = tone * vein[o];
+        put(x, y, d, green ? 0.02 + 0.13 * c : Math.min(0.97, Math.max(0.24, c)), clamp01(tx + dy * f), clamp01(tz - dx * f));
       });
     },
     /** An open five-petal blossom, radius R px. */
@@ -141,25 +148,29 @@ function spray(S, r, nSide, open, step, fn) {
   nodes.forEach((q, i) => fn(q[0], q[1], q[2], i / nodes.length));
 }
 
+let _ovate = null;
+const ovateStamp = () => (_ovate ??= stampOf(ovate));
+const tilts = (r) => () => 0.5 + (r() - 0.5) * 0.62;
+/** Leaves at the nodes of a spray (see spray()): `per` at each, about L px long. */
+const leafing = (r, tilt) => (S, stamp, L, per) => (x, y, a, k) => {
+  for (let i = 0; i < per; i++) {
+    const b = a + (i - (per - 1) / 2) * 1.15 + (r() - 0.5) * 0.9;
+    const l = L * (0.72 + 0.5 * r());
+    const dx = Math.cos(b), dy = Math.sin(b);
+    // keep every leaf inside its cell
+    const ex = x + dx * l, ey = y + dy * l;
+    if (ex < 5 || ex > S.W - 5 || ey < 3 || ey > S.H - 5) continue;
+    const tone = r() > 0.985 ? 1 : 0.38 + 0.32 * k + 0.27 * r();
+    S.leaf(stamp, x, y, dx, dy, l, tone, tilt(), tilt());
+  }
+};
+
 function draw(data) {
-  const r = mulberry32(90210);
-  const tilt = () => 0.5 + (r() - 0.5) * 0.62;
-  const leafy = (S, stamp, L, per) => (x, y, a, k) => {
-    for (let i = 0; i < per; i++) {
-      const b = a + (i - (per - 1) / 2) * 1.15 + (r() - 0.5) * 0.9;
-      const l = L * (0.72 + 0.5 * r());
-      const dx = Math.cos(b), dy = Math.sin(b);
-      // keep every leaf inside its cell
-      const ex = x + dx * l, ey = y + dy * l;
-      if (ex < 5 || ex > S.W - 5 || ey < 3 || ey > S.H - 5) continue;
-      const tone = r() > 0.985 ? 1 : 0.42 + 0.34 * k + 0.2 * r();
-      S.leaf(stamp, x, y, dx, dy, l, tone, tilt(), tilt());
-    }
-  };
+  const r = mulberry32(90210), tilt = tilts(r), leafy = leafing(r, tilt);
   let S = surface(data, 0, 0, C, C);
-  spray(S, r, 13, 1.14, 17, leafy(S, stampOf(palm), 25, 2));
+  spray(S, r, 15, 1.14, 13.5, leafy(S, stampOf(palm), 19.5, 3));
   S = surface(data, C, 0, C, C);
-  spray(S, r, 15, 1.12, 13, leafy(S, stampOf(ovate), 17.5, 3));
+  spray(S, r, 17, 1.12, 10.5, leafy(S, ovateStamp(), 13, 3));
   // blossom: posies strung along bare dark twigs, a few bronze young leaves
   S = surface(data, 0, C, C, C);
   spray(S, r, 13, 1.05, 16, (x, y, a, k) => {
@@ -213,10 +224,104 @@ function draw(data) {
   }
 }
 
+// A geranium's leaf: round, its rim scalloped, open at the stalk, a darker band inside.
+const scallop = (s, t) => {
+  const ly = t - 0.46, th = Math.atan2(s, ly), ath = Math.abs(th), q = Math.hypot(s, ly);
+  const lobe = Math.abs(Math.sin(th * 4.5)); // 0 between two scallops
+  const reach = (0.47 + 0.045 * Math.sqrt(lobe)) * (ath > 2.78 ? 0.4 : 1);
+  const zone = Math.max(0, 1 - Math.abs(q - 0.27) / 0.09);
+  return [(reach - q) * 0.95, (lobe > 0.965 && q > 0.05 ? 1.13 : 0.97) * (1 - 0.2 * zone) * (0.88 + 0.28 * q)];
+};
+
+function drawPlants(data) {
+  const r = mulberry32(4711), tilt = tilts(r), leafy = leafing(r, tilt), UP = Math.PI / 2;
+  const mid = C / 4;
+  // geranium: every leaf on its own stalk from the crown of the plant, big ones low and outside
+  let S = surface(data, 0, 0, C, C);
+  const round = stampOf(scallop), n = 46;
+  for (let i = 0; i < n; i++) {
+    const k = i / n, a = UP + (r() - 0.5) * 2.7, reach = (0.26 + 0.74 * Math.sqrt(r())) * 176;
+    const L = (50 - 16 * r()) * (1 - 0.14 * k), x = Math.max(L * 0.6, Math.min(C - L * 0.6, C / 2 + Math.cos(a) * reach * 0.86));
+    const y = Math.max(L * 0.35, Math.min(C - L - 6, 8 + Math.sin(a) * reach));
+    const b = a + (r() - 0.5) * 1.5, dx = Math.cos(b), dy = Math.sin(b);
+    const mx = C / 2 + (x - C / 2) * 0.35, my = y * 0.6;
+    S.line(C / 2 + (r() - 0.5) * 16, 0, mx, my, 2, 1.7, 0.09); S.line(mx, my, x, y, 1.7, 1.4, 0.12);
+    if (x + dx * L < 6 || x + dx * L > C - 6 || y + dy * L > C - 6) continue;
+    S.leaf(round, x, y, dx, dy, L, 0.4 + 0.36 * k + 0.2 * r(), tilt(), tilt(), 0.62 + 0.38 * r());
+  }
+  // a shrub: fine twigs, small oval leaves, close
+  S = surface(data, C, 0, C, C);
+  spray(S, r, 17, 1.05, 11, leafy(S, ovateStamp(), 15, 3));
+  // a vine: three stems of uneven length, a leaf at each joint
+  S = surface(data, 0, C, C / 2, C);
+  for (let j = 0; j < 3; j++) {
+    const len = [238, 176, 120][j], lean = [0, -19, 21][j], ph = r() * 6.28;
+    const at = (t) => [mid + lean * Math.min(1, t * 2.2) + Math.sin(t * 7 + ph) * 7 * t, len * t];
+    const m = Math.round(len / 8.5);
+    for (let i = 0; i < m; i++) {
+      const p = at(i / m), q = at((i + 1) / m), side = i % 2 ? 1 : -1;
+      S.line(p[0], p[1], q[0], q[1], 1.5, 1.2, 0.1);
+      const a = UP + side * (0.75 + 0.6 * r()), L = (24 - 11 * (i / m)) * (0.8 + 0.4 * r());
+      const dx = Math.cos(a), dy = Math.sin(a);
+      if (q[0] + dx * L < 5 || q[0] + dx * L > S.W - 5 || q[1] + dy * L > S.H - 5) continue;
+      S.leaf(ovateStamp(), q[0], q[1], dx, dy, L, 0.42 + 0.4 * r() + 0.12 * (i / m), tilt(), tilt(), 1.15);
+    }
+  }
+  // lavender: grey-green needles below, thin stalks, and loose spikes of florets
+  S = surface(data, C / 2, C, C / 2, C);
+  for (let i = 0; i < 30; i++) {
+    const a = UP + (r() - 0.5) * 1.5, l = 46 + 56 * r(), x0 = mid + (r() - 0.5) * 24;
+    S.line(x0, 0, Math.max(6, Math.min(S.W - 7, x0 + Math.cos(a) * l)), Math.sin(a) * l, 2.3, 0.8, 0.07 + 0.08 * r(), tilt(), tilt());
+  }
+  for (let i = 0; i < 13; i++) {
+    const lean = ((i * 5) % 13 / 12 - 0.5) * 2, h = 150 + 88 * r() - 26 * Math.abs(lean), x0 = mid + lean * 9;
+    const at = (t) => [x0 + lean * 40 * t * t, h * t], hd = 1 - (0.26 + 0.1 * r());
+    const p = at(0.5), q = at(hd), e = at(1);
+    S.line(x0, 0, p[0], p[1], 1.5, 1.3, 0.12); S.line(p[0], p[1], q[0], q[1], 1.3, 1.1, 0.13); S.line(q[0], q[1], e[0], e[1], 1.2, 0.9, 0.5);
+    for (let k = 0; k < 9; k++) {
+      const f = k / 8, c = at(hd + (1 - hd) * f), w = 4.6 * (1 - 0.6 * f) + 0.6;
+      for (const s of [-1, 1]) S.line(c[0], c[1], c[0] + s * w, c[1] + 3.4, 2.4 - f, 1.3, 0.46 + 0.42 * r(), 0.5 + s * 0.24, tilt());
+    }
+  }
+  // small open flowers and buds on branching stalks, with a few leaves of their own
+  S = surface(data, C, C, C / 2, C);
+  const heads = [];
+  for (let i = 0; i < 6; i++) {
+    const lean = ((i * 3) % 6 / 5 - 0.5) * 2, h = 128 + 78 * r(), x0 = mid + lean * 8, x1 = mid + lean * 30, xm = (x0 + x1) / 2 - lean * 5;
+    S.line(x0, 0, xm, h * 0.55, 1.6, 1.4, 0.11); S.line(xm, h * 0.55, x1, h, 1.4, 1.1, 0.12);
+    for (let k = 0; k < 5; k++) {
+      const t = 0.2 + 0.15 * k, y = h * t, x = t < 0.55 ? x0 + (xm - x0) * t / 0.55 : xm + (x1 - xm) * (t - 0.55) / 0.45, a = UP + (k % 2 ? 1 : -1) * (0.7 + 0.5 * r()), L = 24 - 2.5 * k;
+      if (x + Math.cos(a) * L > 5 && x + Math.cos(a) * L < S.W - 5) S.leaf(ovateStamp(), x, y, Math.cos(a), Math.sin(a), L, 0.45 + 0.5 * r(), tilt(), tilt(), 0.9, true);
+    }
+    for (let k = 0; k < 3; k++) {
+      const a = UP + (k - 1) * 0.95 + (r() - 0.5) * 0.4, l = k === 1 ? 20 : 15 + 12 * r();
+      const x = x1 + Math.cos(a) * l, y = h - 6 + Math.sin(a) * l;
+      S.line(x1, h - 6, x, y, 1.1, 0.9, 0.12);
+      heads.push([x, y]);
+    }
+  }
+  heads.forEach(([x, y], i) => {
+    const R = i % 5 === 4 ? 5.5 : 9.5 + 3.5 * r();
+    S.blossom(Math.max(R + 4, Math.min(S.W - R - 4, x)), Math.min(S.H - R - 4, y), R, r() * 6.28, 0.58 + 0.4 * (((i * 7) % heads.length) / heads.length), tilt(), tilt());
+  });
+  // strap leaves: a fountain of arching blades, light along the rib
+  S = surface(data, C + C / 2, C, C / 2, C);
+  for (let i = 0; i < 17; i++) {
+    const lean = ((i * 7) % 17 / 16 - 0.5) * 2, h = 238 - 96 * Math.abs(lean) - 40 * r(), x0 = mid + lean * 7, w = 3.6 + 1.3 * r();
+    const tone = 0.4 + 0.3 * (i / 17) + 0.22 * r(), g = tilt(), b = tilt();
+    let px = x0, py = 0;
+    for (let k = 1; k <= 7; k++) {
+      const t = k / 7, x = Math.max(6, Math.min(S.W - 7, x0 + lean * 48 * t ** 1.8)), y = h * (t - 0.34 * t ** 3 * Math.abs(lean));
+      const wa = w * Math.sin(Math.PI * (0.22 + 0.76 * (k - 1) / 7)), wb = w * Math.sin(Math.PI * (0.22 + 0.76 * t));
+      S.line(px, py, x, y, wa, wb, tone * (0.72 + 0.3 * t), g, b);
+      px = x; py = y;
+    }
+  }
+}
+
 /** The mip chain: box filtered, each cell's alpha re-centred so its cut covers what level 0 covers. */
-function mipmaps(base) {
+function mipmaps(base, cells) {
   const levels = [{ data: base, width: N, height: N }];
-  const cells = [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.25, 0.5], [0.75, 0.5, 0.25, 0.5]];
   const cover = cells.map(([cx, cy, w, h]) => {
     let n = 0;
     for (let y = cy * N; y < (cy + h) * N; y++) for (let x = cx * N; x < (cx + w) * N; x++) if (base[(y * N + x) * 4 + 3] > 127) n++;
@@ -253,23 +358,32 @@ function mipmaps(base) {
   return levels;
 }
 
-function build() {
+const QUAD = [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5]];
+const TREES = [...QUAD, [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.25, 0.5], [0.75, 0.5, 0.25, 0.5]];
+const PLANTS = [...QUAD, ...[0, 1, 2, 3].map((i) => [i / 4, 0.5, 0.25, 0.5])];
+
+function build(paint, cells, name) {
   const data = new Uint8Array(N * N * 4);
   for (let i = 0; i < data.length; i += 4) { data[i] = 140; data[i + 1] = 128; data[i + 2] = 128; }
-  draw(data);
+  paint(data);
   const t = new DataTexture(data, N, N, RGBAFormat, UnsignedByteType);
-  t.mipmaps = mipmaps(data);
+  t.mipmaps = mipmaps(data, cells);
   t.generateMipmaps = false;
   t.wrapS = t.wrapT = ClampToEdgeWrapping;
   t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter;
   t.anisotropy = 2;
   t.colorSpace = NoColorSpace;
-  t.name = 'leaf-atlas';
+  t.name = name;
   t.needsUpdate = true;
   return t;
 }
 
 /** The shared atlas (built on first use). */
 export function leafAtlas() {
-  return (shared ??= build());
+  return (shared ??= build(draw, TREES, 'leaf-atlas'));
+}
+
+/** The small plants' atlas (built on first use). */
+export function plantAtlas() {
+  return (sharedPlants ??= build(drawPlants, PLANTS, 'plant-atlas'));
 }

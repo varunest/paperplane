@@ -335,15 +335,17 @@ function planter(P, p, seed) {
   P.box(p.x, p.z, p.ax, p.az, p.w / 2 + 0.03, 0.48, 0.5, 0.56, null);         // lip
   P.surf(0); P.color(lin(0x3a2c22)); P.emit(null);
   P.box(p.x, p.z, p.ax, p.az, p.w / 2 - 0.08, 0.37, 0.55, 0.58, null);         // soil
-  const n = Math.max(2, Math.round(p.w * 1.3));
+  const n = Math.max(2, Math.round(p.w * 2));
   for (let k = 0; k < n; k++) {
     const o = (k / (n - 1) - 0.5) * (p.w - 0.5);
-    const side = (k % 2 ? 0.12 : -0.12);
+    const side = (k % 2 ? 0.14 : -0.14), s = k % 2 ? 1 : -1;
     const leafCol = PLANTER_LEAF[k % PLANTER_LEAF.length];
-    e(leafCol, 0.02);
+    if (glow) P.emit(shade(mixRGB(leafCol, WARM_BOUNCE, 0.26), 0.055), 1); // mostly their own green
+    else P.emit(null);
     plant(P, p.x + p.ax * o + bx * side, 0.58, p.z + p.az * o + bz * side, {
-      r: 0.34, h: k % 4 === 2 ? 0.55 : 0.42, greens: PLANTER_LEAF, blooms: k % 4 === 2 ? null : BLOOMS, flowers: 6,
+      r: 0.38, h: k % 4 === 2 ? 0.62 : 0.46, greens: PLANTER_LEAF, blooms: k % 4 === 2 ? null : BLOOMS, flowers: 6,
       seed: seed * 13 + k, sway: 0.05, shape: k % 4 === 2 ? 'spiky' : 'mound',
+      leaf: ['geranium', 'lavender', null, 'shrub'][k % 4], trail: [bx * s, bz * s], lip: 0.35, // over the lip on its own side
     });
   }
   P.emit(null);

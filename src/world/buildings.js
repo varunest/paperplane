@@ -20,7 +20,7 @@ import { lin, shade, mixRGB } from './builder.js';
 import * as Districts from './districts.js';
 import { APT, WIN_Y0 } from './landmarks.js';
 import { SURF } from './surf.js';
-import { boxPlants, plant, pottedPlant, leaf, buildTree } from './flora.js';
+import { boxPlants, plant, pottedPlant, trail, buildTree, LEAF_GREENS } from './flora.js';
 
 const STYLE = Districts.STYLE ?? { PUNCHED: 0, SHUTTERED: 1, GLASS: 2, SHOP: 3 };
 
@@ -704,21 +704,12 @@ function* balconies(b, t, fc, nb, bay, at, floorsHere, feBay, P, C, r, trimRGB) 
         });
       }
       if (r() < 0.2) {
-        // ivy trailing over the rail: small clumps spilling down the front
+        // ivy trailing over the rail, stems of uneven length
         const io = o + (r() - 0.5) * w * 0.6;
+        const own = mulberry32((b.seed + k * 7 + i) >>> 0);
         for (let q = 0; q < 5; q++) {
-          const oo = io + (r() - 0.5) * 0.35;
-          const vx = fx + ex * oo + nx * (depth + 0.06), vz = fz + ez * oo + nz * (depth + 0.06);
-          const g = shade(GREEN[q % 2 ? 3 : 0], 0.9 + r() * 0.3);
-          P.color(g);
-          P.clump(vx, y + 0.95 - q * 0.2, vz, 0.1, 0.11, 0.1, 0, 0.3, b.seed + k * 7 + i + q, null, null);
-          // ivy leaves hanging off the clump
-          for (let m = 0; m < 3; m++) {
-            const a = m * 2.1 + q;
-            P.color(shade(g, 0.9 + m * 0.1));
-            leaf(P, [vx + ex * Math.cos(a) * 0.06, y + 0.95 - q * 0.2, vz + ez * Math.cos(a) * 0.06],
-              [nx * 0.5 + ex * Math.cos(a) * 0.5, -0.7, nz * 0.5 + ez * Math.cos(a) * 0.5], [nx, 0.2, nz], 0.13, 0.06, 0.03);
-          }
+          const oo = io + (r() - 0.5) * 0.2 + (q / 4 - 0.5) * 0.45;
+          trail(P, fx + ex * oo + nx * (depth + 0.05), y + 1.0, fz + ez * oo + nz * (depth + 0.05), nx, nz, 0.45 + 0.55 * own(), shade(LEAF_GREENS[q % 4], 1.1 + r() * 0.4), own);
         }
       }
       // laundry: a towel over the rail, or a little line across the balcony
