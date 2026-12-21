@@ -24,6 +24,7 @@ import {
 } from 'three';
 import { breezeAt } from '../core/breeze.js';
 import { noiseTexture } from '../core/noiseTex.js';
+<<<<<<< HEAD
 import { CLOTH_PARS, CLOTH_SURFACE, CLOTH_LIGHT } from './shaders/cloth.js';
 import { FACADE_VARYINGS, FACADE_PARS, FACADE_SURFACE, FACADE_NORMAL, FACADE_SPECULAR, FACADE_LIGHT } from './shaders/facade.js';
 import { installSurface } from './shaders/surface.js';
@@ -33,6 +34,9 @@ import { leafAtlas } from './leafAtlas.js';
 import { LEAF_GLSL, FOLIAGE_SWAY, FOLIAGE_PARS, FOLIAGE_LIGHT, FOLIAGE_SKY } from './shaders/foliage.js';
 import { PEOPLE_GLSL, BIRD_VERT_PARS, BIRD_VERT, peopleDepthMaterial } from './shaders/people.js';
 import { vehicleMaterial, vehicleDepthMaterial, decalMaterial } from './shaders/vehicles.js';
+=======
+import { translucency, PETAL_VERTEX, SMOKE_FRAGMENT } from './shaders/wind.js';
+>>>>>>> wt/wind
 
 /** Breeze grid: N x N samples, SPACING m apart, centred on the view. */
 export const BREEZE_N = 7;
@@ -359,17 +363,43 @@ varying float vWingT;`)
   const decals = decalMaterial(U);
 
   // ---------------------------------------------------------------- petals
-  const petals = new MeshStandardMaterial({ color: 0xf6c6d0, roughness: 0.8, side: DoubleSide, emissive: 0x000000 });
+  // Cupped, notched, paper-thin: they glow when the low sun is behind them. The shape is
+  // bent in the vertex shader from a flat grid (life.js), a little different per petal.
+  const petals = new MeshStandardMaterial({ color: 0xf6c6d0, roughness: 0.55, side: DoubleSide });
+  petals.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+attribute float aSeed;
+${PETAL_VERTEX}`)
+      .replace('#include <beginnormal_vertex>', `
+vec3 pP = ppPetal(position.xy, aSeed);
+vec3 objectNormal = normalize(cross(ppPetal(position.xy + vec2(0.1, 0.0), aSeed) - pP, ppPetal(position.xy + vec2(0.0, 0.05), aSeed) - pP));
+vPetal = position.xy; vPetalSeed = aSeed;`)
+      .replace('#include <begin_vertex>', 'vec3 transformed = pP;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vPetal; varying float vPetalSeed;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+// nearly white at the rim, blushing toward the base, with faint veins
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.84, 0.83), 0.55 * smoothstep(0.1, 0.9, vPetal.y) + 0.25 * vPetalSeed - 0.1);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.2, 0.3), 0.5 * (1.0 - smoothstep(0.0, 0.28, vPetal.y)));
+diffuseColor.rgb *= 1.0 - 0.07 * sin(vPetal.x * 16.0 / (0.4 + vPetal.y)) * (1.0 - smoothstep(0.3, 0.9, fwidth(vPetal.x) * 5.0));`)
+      .replace('#include <lights_fragment_begin>', translucency('diffuseColor.rgb * vec3(1.05, 0.8, 0.8)'));
+  };
+  petals.customProgramCacheKey = () => 'pp-petals-2';
 
   // ----------------------------------------------------------------- smoke
   // Instanced quads, turned to face the camera in the vertex shader; per-instance
-  // opacity in aFade. Soft round wisps, tinted by the palette (see update).
+  // opacity in aFade; aSmoke: turn, age 0..1, offset into the shared noise. Thin
+  // back-lit wisps that curl open as they rise (see shaders/wind.js).
   const smoke = new MeshBasicMaterial({ color: 0xe8ddd0, transparent: true, depthWrite: false });
   smoke.onBeforeCompile = (sh) => {
+    sh.uniforms.uSmokeNoise = { value: noiseTexture() };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 attribute float aFade;
+attribute vec4 aSmoke;
 varying float vFade;
+varying vec4 vSmoke;
 varying vec2 vSUv;`)
       .replace('#include <project_vertex>', `
 vec4 bc = vec4(0.0, 0.0, 0.0, 1.0);
@@ -382,17 +412,17 @@ vec4 mvPosition = modelViewMatrix * bc;
 mvPosition.xy += position.xy * sc;
 gl_Position = projectionMatrix * mvPosition;
 vFade = aFade;
+vSmoke = aSmoke;
 vSUv = position.xy;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
+uniform sampler2D uSmokeNoise;
 varying float vFade;
+varying vec4 vSmoke;
 varying vec2 vSUv;`)
-      .replace('vec4 diffuseColor = vec4( diffuse, opacity );', `
-float sr = length(vSUv);
-float soft = smoothstep(1.0, 0.05, sr);
-vec4 diffuseColor = vec4(diffuse, opacity * soft * soft * vFade);`);
+      .replace('vec4 diffuseColor = vec4( diffuse, opacity );', SMOKE_FRAGMENT);
   };
-  smoke.customProgramCacheKey = () => 'pp-smoke-1';
+  smoke.customProgramCacheKey = () => 'pp-smoke-2';
 
   const all = [facade, props, cloth, water, pools, birds, petals, smoke, vehicles, vehicleDepth, peopleDepth, decals];
 
@@ -416,10 +446,18 @@ vec4 diffuseColor = vec4(diffuse, opacity * soft * soft * vFade);`);
         props.color.copy(tint);
         cloth.color.copy(tint);
         petals.color.setHex(0xf6c6d0).lerp(tmp.setHex(0xfff2e6), 0.3).multiply(tint);
+<<<<<<< HEAD
         petals.emissive.copy(petals.color).multiplyScalar(0.45);
         // pale warm wisps by day, cooler and fainter at blue hour
         smoke.color.setHex(0xefe4d6).multiply(tint);
         smoke.opacity = 0.5 - 0.2 * (palette.windowGlow ?? 0);
+=======
+        birds.color.setHex(0x3a3440).lerp(tmp.copy(tint).multiplyScalar(0.25), 0.4);
+        // smoke is lit by the sky around it: warm grey by day, slate at blue hour (the
+        // sun shining through it is added in the shader)
+        smoke.color.copy(palette.hemiSky).lerp(palette.skyHorizon, 0.45).multiplyScalar(0.62 - 0.36 * (palette.windowGlow ?? 0));
+        smoke.opacity = 0.95 - 0.3 * (palette.windowGlow ?? 0);
+>>>>>>> wt/wind
       }
       if (palette.skyHorizon && palette.fogColor) {
         water.color.copy(palette.skyTop).lerp(tmp.setHex(0x1c443e), 0.9); // the body of the water: green, dark
