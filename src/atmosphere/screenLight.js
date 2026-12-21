@@ -1,4 +1,4 @@
-// Half-resolution ambient occlusion and quarter-resolution light shafts, from the
+// Half-resolution (a third on dense screens) ambient occlusion and quarter-resolution light shafts, from the
 // frame's depth texture (see shaders/ao.js). The final pass composites both.
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
@@ -30,9 +30,11 @@ export function createScreenLight() {
   return {
     aoTexture: aoB.texture, shaftTexture: shB.texture, sunUv: sunUv.value,
     aoSize: new THREE.Vector2(1, 1),
-    setSize(w, h) {
+    /** dense: more than ~1.5 pixels per css px; occlusion is soft, a third of them will do. */
+    setSize(w, h, dense = false) {
       W = Math.max(1, w); H = Math.max(1, h);
-      const hw = Math.max(1, Math.round(W / 2)), hh = Math.max(1, Math.round(H / 2));
+      const f = dense ? 3 : 2;
+      const hw = Math.max(1, Math.round(W / f)), hh = Math.max(1, Math.round(H / f));
       aoA.setSize(hw, hh); aoB.setSize(hw, hh); this.aoSize.set(hw, hh);
       const qw = Math.max(1, Math.round(W / 4)), qh = Math.max(1, Math.round(H / 4));
       shA.setSize(qw, qh); shB.setSize(qw, qh);

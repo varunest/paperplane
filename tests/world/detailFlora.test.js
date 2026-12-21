@@ -235,7 +235,7 @@ describe('pedestrians: parts and looks', () => {
     const src = readFileSync(new URL('../../src/world/materials.js', import.meta.url), 'utf8');
     expect(src).toMatch(/aPart/);
     expect(src).toMatch(/aPed\.w/);
-    expect(src).toMatch(/pp-props-7/);
+    expect(src).toMatch(/pp-props-8/);
     expect(src).toMatch(/ppFoliageColor\(/); // leaves: shaders/foliage.js
     expect(LEAF_GLSL).toMatch(/ppLeaf\(/);
   });

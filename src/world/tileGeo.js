@@ -11,6 +11,7 @@
 //     (userData.cast): a shadow thinner than a texel is no shadow.
 // The attributes are packed too (normals and colours as 16-bit integers).
 import { BufferGeometry, BufferAttribute, Box3, Sphere, Vector3 } from 'three';
+import { atmoEco } from '../atmosphere/fog.js';
 import { Geo } from './builder.js';
 
 const FINE = 0.12 ** 2; // m^2: longest edge under a near shadow texel or so
@@ -144,20 +145,22 @@ function* pack(p) {
 // m: past these the fine triangles, then the middling ones, are a pixel or two in the
 // haze; so small they also cost four times their size to shade
 const FINE_SEEN = 75, MID_SEEN = 150;
+const NEARER = [1, 0.7, 0.5]; // ...and at the reduced quality levels (coarser pixels, too)
 const _eye = new Vector3();
 
 /** Mesh hooks: a pass draws only the triangles it can resolve. */
 export function castLarge(mesh) {
   mesh.onBeforeShadow = (renderer, object, camera, shadowCamera, geometry) => {
     const c = geometry.userData.cast;
-    if (c) geometry.setDrawRange(0, shadowCamera.right > 200 ? c.far : c.near);
+    if (c) geometry.setDrawRange(0, shadowCamera.right > 200 || (atmoEco.value.x > 1.5 && c.far) ? c.far : c.near);
   };
   mesh.onAfterShadow = (renderer, object, camera, shadowCamera, geometry) => { geometry.setDrawRange(0, Infinity); };
   mesh.onBeforeRender = (renderer, scene, camera, geometry) => {
     const c = geometry.userData.cast;
     _eye.setFromMatrixPosition(camera.matrixWorld);
     if (!c?.far) return; // (nothing large in it: draw it all)
-    const d = geometry.boundingBox.distanceToPoint(_eye) * 1.73 / camera.projectionMatrix.elements[5]; // as at the usual field of view
+    const d = geometry.boundingBox.distanceToPoint(_eye) * 1.73 / camera.projectionMatrix.elements[5] // as at the usual field of view
+      / NEARER[atmoEco.value.x];
     if (d > FINE_SEEN) geometry.setDrawRange(0, d > MID_SEEN ? c.far : c.near);
   };
   mesh.onAfterRender = (renderer, scene, camera, geometry) => { geometry.setDrawRange(0, Infinity); };

@@ -150,12 +150,12 @@ vec3 atmoSkyLight( vec3 n ) {
 
   // A matt surface mirrors nothing you could tell from the light that falls on it: from
   // roughness 0.85 up the reflection is that light, and the second environment lookup
-  // is left to what shines (from 0.6 on slow devices).
+  // is left to what shines (from 0.6, then 0.4 on slow devices).
   ShaderChunk.lights_fragment_maps = ShaderChunk.lights_fragment_maps.replace(
     'vec3 iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );', /* glsl */`
     #if defined( ENVMAP_TYPE_PMREM ) && defined( STANDARD )
       vec3 iblRadiance = iblIrradiance * RECIPROCAL_PI;
-      float atmoMatt = smoothstep( 0.78, 0.86, material.roughness + 0.2 * min( atmoCheap, 1.0 ) );
+      float atmoMatt = smoothstep( 0.78, 0.86, material.roughness + 0.2 * atmoCheap );
       if ( atmoMatt < 1.0 ) iblRadiance = mix( getIBLRadiance( geometryViewDir, geometryNormal, material.roughness ), iblRadiance, atmoMatt );
     #else
       vec3 iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );

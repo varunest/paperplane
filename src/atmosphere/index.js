@@ -6,7 +6,7 @@
 //   createAtmosphere(renderer, scene, camera) => { update(palette, focusPos, dt), render(dt), resize(w, h) }
 // main.js owns renderer.setSize / pixel ratio / camera.aspect; resize(w, h) is for composer/targets.
 import * as THREE from 'three';
-import { installFog, fogUniforms } from './fog.js';
+import { installFog, fogUniforms, atmoEco } from './fog.js';
 import { createSky, sunDirection, lightDirection } from './sky.js';
 import { createClouds } from './clouds.js';
 import { createLights } from './lights.js';
@@ -47,6 +47,7 @@ export function createAtmosphere(renderer, scene, camera) {
     post.setQuality(level, renderScale);
     sky.setCloudSteps(level + 2);
     lights.setShadowSize(level >= 2 ? 2048 : 1024);
+    atmoEco.value.x = 2 - level; // every shader's own savings (fog.js)
   }
 
   return {
