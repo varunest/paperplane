@@ -1,20 +1,26 @@
-/* Paper Plane UI. Translucent warm-paper surfaces over a live 3D scene.
-   Everything fades (600-900 ms); nothing hard-cuts. System fonts only.
-   Tweak the look from the variables below. */
+/* Paper Plane UI. One idea: the game is a love letter, so everything solid is that
+   letter's paper (baked in paper.js), everything written is in its writer's hand
+   (hand.js), and everything over the scene is a quiet film title in cream.
+   No backdrop filters or live blurs over the WebGL canvas. System fonts only. */
 .pp {
-  --paper: 255, 247, 232;
-  --ink: 74, 52, 40;
-  --accent: 196, 98, 64;
-  --serif: Georgia, "Times New Roman", serif;
+  --paper: 255, 248, 233;
+  --ink: 62, 42, 34;
+  --accent: 163, 58, 41;           /* the sealing wax */
+  --cream: 255, 248, 234;          /* lettering over the scene */
+  --umber: 44, 24, 14;             /* its shade: warm, never black */
+  /* old-style book faces: Apple, Windows, Linux, then whatever serif there is */
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", P052, "Bitstream Charter", Georgia, "Noto Serif", serif;
   --hand: "Snell Roundhand", "Bradley Hand", "Segoe Script", cursive;
   --fade: 800ms;
+  --settle: cubic-bezier(.2, .7, .2, 1);   /* how paper comes to rest */
   position: absolute; inset: 0; pointer-events: none;
 }
 .pp, #ui.pp {
   font-family: var(--serif); color: rgb(var(--ink));
-  -webkit-font-smoothing: antialiased;
+  -webkit-font-smoothing: antialiased; font-variant-numeric: oldstyle-nums;
 }
 .pp * { box-sizing: border-box; }
+.pp-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .pp-layer {
   position: absolute; opacity: 0; visibility: hidden;
@@ -28,143 +34,206 @@
 /* ---- title ---- */
 .pp-title {
   inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
-  padding-top: 13vh; text-align: center; cursor: pointer; color: #fff7e8;
-  text-shadow: 0 2px 24px rgba(60, 30, 20, 0.45), 0 1px 2px rgba(60, 30, 20, 0.35);
+  padding-top: 11vh; text-align: center; cursor: pointer; color: rgb(var(--cream));
+}
+/* a soft shade only where the lettering is, so cream reads on a bright sky */
+.pp-shade {
+  position: absolute; left: 50%; top: -14vh; width: max(118vw, 900px); height: 82vh; transform: translateX(-50%); pointer-events: none;
+  background: radial-gradient(closest-side, rgba(96, 48, 18, .34), rgba(96, 48, 18, .27) 36%, rgba(96, 48, 18, .11) 68%, rgba(96, 48, 18, 0));
 }
 .pp-name {
-  font-family: var(--hand); font-weight: 400; font-size: clamp(54px, 11vw, 128px);
-  line-height: 1; margin: 0; letter-spacing: 0.01em; transform: rotate(-2deg);
+  --h: min(17.5vw, 31vh, 262px);
+  position: relative; margin: 0; font-size: 0; display: flex; flex-wrap: wrap; justify-content: center;
 }
-.pp-cta {
-  margin-top: 3.2vh; font-size: clamp(15px, 1.6vw, 19px); letter-spacing: 0.22em; text-transform: lowercase;
-  animation: pp-breathe 3.6s ease-in-out infinite;
+.pp-word { position: relative; display: block; height: var(--h); }
+.pp-word svg { position: relative; display: block; width: 100%; height: 100%; overflow: visible; }
+.pp-glow { position: absolute; left: calc(var(--h) * -12 / 45); top: calc(var(--h) * -12 / 45); height: calc(var(--h) * 69 / 45); opacity: 0; animation: pp-in 3s ease .7s forwards; }
+.pp-word-paper { aspect-ratio: 73 / 45; }
+.pp-word-plane { aspect-ratio: 101 / 45; margin-left: calc(var(--h) * -.05); margin-right: calc(var(--h) * -.3); }
+.pp-pen { fill: none; stroke: #fff; stroke-width: 34; stroke-linecap: round; stroke-dasharray: 1 3; stroke-dashoffset: 1.09; animation: pp-pen linear forwards; }
+@keyframes pp-pen { to { stroke-dashoffset: 0; } }
+.pp-dart { opacity: 0; animation: pp-dart 1.8s var(--settle) forwards; }
+@keyframes pp-dart { from { opacity: 0; transform: translate(-90px, 46px); } to { opacity: 1; transform: none; } }
+.pp-under { position: relative; opacity: 0; animation: pp-in 1.6s ease var(--written, 0s) forwards; text-shadow: 0 1px 2px rgba(var(--umber), .5), 0 0 18px rgba(var(--umber), .45); }
+@keyframes pp-in { to { opacity: 1; } }
+.pp-cta { font-style: italic; font-size: clamp(18px, 1.75vw, 24px); letter-spacing: .02em; animation: pp-breathe 5.2s ease-in-out infinite; }
+.pp-best { margin-top: 1.5vh; font-size: clamp(14px, 1.15vw, 16px); letter-spacing: .02em; display: inline-flex; align-items: center; gap: 10px; }
+.pp-seal { width: 27px; height: 20px; flex: none; transform: rotate(-4deg); }
+@keyframes pp-breathe { 0%, 100% { opacity: .72; } 50% { opacity: 1; } }
+/* tall windows: the two words stand one over the other */
+@media (max-aspect-ratio: 4/5) {
+  .pp-title { padding-top: 12vh; }
+  .pp-name { --h: min(37vw, 25vh); flex-direction: column; align-items: flex-start; }
+  .pp-word-paper { margin-left: 2vw; }
+  .pp-word-plane { margin: calc(var(--h) * -.12) 0 0 2vw; }
+  .pp-under { margin-top: 1vh; }
+  .pp-shade { height: 92vh; }
 }
-.pp-best {
-  margin-top: 1.6vh; font-size: 13px; letter-spacing: 0.14em; opacity: 0.8;
-  display: inline-flex; align-items: center; gap: 8px;
-}
-.pp-seal { width: 22px; height: 16px; display: inline-block; filter: drop-shadow(0 1px 3px rgba(60,30,20,0.4)); }
-@keyframes pp-breathe { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
 
-/* ---- hint ---- */
+/* ---- hint: a whispered subtitle ---- */
 .pp-hint {
-  left: 50%; bottom: 12%; transform: translateX(-50%); pointer-events: none !important;
-  padding: 8px 18px; border-radius: 999px; font-size: 14px; letter-spacing: 0.08em; white-space: nowrap;
-  background: rgba(var(--paper), 0.55); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-  box-shadow: 0 6px 24px rgba(60, 30, 20, 0.14);
+  left: 50%; bottom: 9.5%; transform: translateX(-50%); pointer-events: none !important; --fade: 1300ms;
+  width: max-content; max-width: min(88vw, 640px); padding: 14px 48px; text-align: center; text-wrap: balance;
+  font-style: italic; font-size: clamp(17px, 1.5vw, 21px); line-height: 1.35; letter-spacing: .01em; color: rgb(var(--cream));
+  text-shadow: 0 1px 2px rgba(var(--umber), .7), 0 0 14px rgba(var(--umber), .55);
+  background: radial-gradient(closest-side, rgba(var(--umber), .36), rgba(var(--umber), 0));
 }
 
 /* ---- HUD: nearly invisible ---- */
 .pp-hud {
-  right: clamp(16px, 2.4vw, 32px); top: clamp(14px, 2.2vw, 28px); text-align: right; pointer-events: none !important;
-  color: #fff7e8; text-shadow: 0 1px 10px rgba(60, 30, 20, 0.5);
-  font-variant-numeric: tabular-nums; --fade: 900ms;
+  right: clamp(18px, 2.4vw, 34px); top: clamp(12px, 1.9vw, 24px); text-align: right; pointer-events: none !important;
+  color: rgb(var(--cream)); text-shadow: 0 1px 2px rgba(var(--umber), .55), 0 0 12px rgba(var(--umber), .45);
+  font-variant-numeric: lining-nums tabular-nums; --fade: 1100ms;
 }
-.pp-hud.is-on { opacity: 0.78; }
-.pp-dist { font-size: 22px; letter-spacing: 0.04em; }
+.pp-hud.is-on { opacity: .84; }
+.pp-dist { font-size: 21px; line-height: 1.2; letter-spacing: .015em; }
 
-/* ---- journey bar: a hairline from the window to her ---- */
+/* ---- journey bar: a thread from the window to her ---- */
 .pp-prog {
-  left: 50%; top: clamp(20px, 3vw, 34px); transform: translateX(-50%); pointer-events: none !important;
-  display: flex; align-items: center; gap: 12px; width: min(36vw, 420px); min-width: 180px;
-  color: rgb(255, 244, 224); --fade: 900ms;
-  filter: drop-shadow(0 0 5px rgba(60, 30, 20, 0.45)) drop-shadow(0 0 1px rgba(60, 30, 20, 0.5));
+  left: 50%; top: clamp(18px, 2.6vw, 32px); transform: translateX(-50%); pointer-events: none !important;
+  display: flex; align-items: center; gap: 13px; width: min(34vw, 400px); min-width: 176px;
+  color: rgb(var(--cream)); --fade: 1100ms;
 }
-.pp-prog.is-on { opacity: 1; }
-.pp-track { position: relative; flex: 1; height: 1.5px; border-radius: 1px; background: rgba(255, 244, 224, 0.55); }
+.pp-prog::before { /* a breath of shade instead of outlines */
+  content: ""; position: absolute; inset: -20px -44px; z-index: -1;
+  background: radial-gradient(closest-side, rgba(96, 52, 24, .2), rgba(96, 52, 24, .13) 50%, rgba(96, 52, 24, 0));
+}
+.pp-prog.is-on { opacity: .92; }
+.pp-track { position: relative; flex: 1; height: 1px; background: rgba(var(--cream), .42); box-shadow: 0 1px 1px rgba(var(--umber), .45); }
 .pp-fill {
-  position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 1px;
-  background: linear-gradient(90deg, rgba(255, 214, 160, 0.9), rgb(255, 250, 238));
+  position: absolute; left: 0; top: -.25px; height: 1.5px; width: 100%; transform: scaleX(0); transform-origin: 0 50%;
+  background: linear-gradient(90deg, rgba(var(--cream), .35), rgb(var(--cream)));
 }
-.pp-tick { position: absolute; top: 50%; width: 3px; height: 3px; margin: -1.5px 0 0 -1.5px; border-radius: 50%; background: rgba(255, 244, 224, 0.75); }
+.pp-tick { position: absolute; top: 50%; width: 1px; height: 5px; margin-top: -2.5px; background: rgba(var(--cream), .62); }
 .pp-plane { position: absolute; left: 0; top: 50%; width: 0; height: 0; will-change: transform; }
-.pp-plane svg { position: absolute; width: 16px; height: 10px; left: -8px; top: -5px; color: rgb(255, 250, 238); }
-.pp-pm { width: 12px; flex: none; display: grid; place-items: center; opacity: 0.8; }
-.pp-pm svg { width: 12px; height: 11px; display: block; }
-.pp-pm-b { width: 15px; }
-.pp-pm-b svg { width: 15px; }
+.pp-plane svg { position: absolute; width: 23px; height: 14px; left: -12px; top: -9px; transform: rotate(-5deg); }
+.pp-pm { flex: none; display: grid; place-items: center; }
+.pp-pm svg, .pp-plane svg { filter: drop-shadow(0 1px 1px rgba(var(--umber), .5)); }
+.pp-pm svg { display: block; width: 13px; height: 17px; }
+.pp-pm-b svg { width: 20px; height: 14px; }
 
-/* ---- paper card ---- */
+/* ---- paper ---- */
+.pp-paper { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; }
+.pp-leaf, .pp-cast { /* contact, then the soft fall away from the light */
+  box-shadow: 0 1px 1px rgba(var(--umber), .34), 1px 3px 5px rgba(var(--umber), .2), 4px 12px 22px rgba(var(--umber), .2), 12px 34px 70px rgba(var(--umber), .36);
+}
+
+/* ---- end card: a small folded note, set down ---- */
 .pp-card {
-  left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(88vw, 420px); text-align: center;
-  padding: 30px 32px 24px; border-radius: 4px; max-height: 92vh; overflow-y: auto;
-  background: linear-gradient(180deg, rgba(var(--paper), 0.86), rgba(246, 232, 208, 0.82));
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-  box-shadow: 0 1px 0 rgba(255,255,255,0.6) inset, 0 18px 50px rgba(60, 30, 20, 0.28), 0 2px 6px rgba(60,30,20,0.16);
+  inset: 0; display: flex; overflow-y: auto; padding: 16px;
+  background: radial-gradient(ellipse at center, rgba(82, 44, 22, .3), rgba(82, 44, 22, .08) 60%, rgba(82, 44, 22, .16));
 }
-.pp-caption { font-family: var(--hand); font-size: 25px; line-height: 1.3; margin: 0 0 18px; }
-.pp-stats { font-size: 14px; letter-spacing: 0.06em; line-height: 1.7; opacity: 0.85; }
-.pp-stats b { font-weight: normal; font-size: 22px; letter-spacing: 0.02em; display: block; }
-.pp-rule { height: 1px; width: 56px; margin: 16px auto; background: rgba(var(--ink), 0.25); }
+.pp-leaf { position: relative; z-index: 0; margin: auto; width: min(100%, 432px); padding: 34px 38px 22px; text-align: center; transform: rotate(-.7deg); }
+.pp-card.is-on .pp-leaf { animation: pp-settle 1.5s var(--settle) both; }
+@keyframes pp-settle { from { transform: translate(6px, -22px) rotate(1.3deg) scale(1.018); } to { transform: rotate(-.7deg); } }
+.pp-caption canvas { display: block; width: 100%; }
+.pp-stats { margin-top: 18px; font-size: 16px; line-height: 1.55; font-variant-numeric: lining-nums; }
+.pp-stats b { display: block; font-weight: 400; font-size: 34px; line-height: 1.25; letter-spacing: -.005em; }
 
+/* a choice, underlined by hand */
 .pp-btn {
-  font: inherit; font-size: 14px; letter-spacing: 0.16em; color: rgb(var(--ink));
-  background: transparent; border: 1px solid rgba(var(--ink), 0.35); border-radius: 999px;
-  padding: 9px 22px; margin: 14px 6px 0; cursor: pointer;
-  transition: background 400ms ease, border-color 400ms ease, transform 400ms ease;
+  position: relative; font: inherit; font-style: italic; font-size: 19px; line-height: 1.2; color: rgb(var(--ink)); white-space: nowrap;
+  background: none; border: 0; border-radius: 3px; min-height: 44px; margin: 0; padding: 9px 12px 12px; cursor: pointer; transition: color 400ms ease;
 }
-.pp-btn:hover, .pp-btn:focus-visible { background: rgba(var(--accent), 0.14); border-color: rgba(var(--accent), 0.7); outline: none; }
-.pp-btn:active { transform: translateY(1px); }
+.pp-btn::after {
+  content: ""; position: absolute; left: 10px; right: 10px; bottom: 6px; height: 6px; opacity: .62; transition: opacity 400ms ease, transform 500ms var(--settle); transform-origin: 0 50%;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 6' preserveAspectRatio='none'%3E%3Cpath d='M.5 3.9C18 2.2 37 1.7 58 2.3 74 2.7 88 2.5 99.5 1.2 88 3.9 74 3.9 58 3.5 37 3.1 18 3.5.5 3.9Z' fill='%23a33a29'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+}
+.pp-btn:hover, .pp-btn:focus-visible { color: rgb(134, 42, 28); }
+.pp-btn:hover::after, .pp-btn:focus-visible::after { opacity: 1; transform: scaleX(1.05); }
+.pp-btn:focus-visible { outline: 2px solid rgb(var(--accent)); outline-offset: 1px; }
+.pp-btn:active { color: rgb(var(--accent)); }
 
-/* ---- the note: a full sheet of paper ---- */
+/* ---- the note: her letter, unfolding ---- */
 .pp-note {
-  inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
-  display: flex; align-items: flex-start; justify-content: center;
-  background: radial-gradient(ellipse at center, rgba(var(--paper), 0.94), rgba(240, 222, 192, 0.96));
-  --fade: 900ms;
+  inset: 0; overflow: hidden auto; -webkit-overflow-scrolling: touch; display: flex; padding: 2.5vh 4vw; --fade: 1000ms;
+  background: radial-gradient(ellipse at 42% 40%, rgba(74, 42, 24, .42), rgba(var(--umber), .72));
 }
-.pp-sheet { width: min(88vw, 560px); padding: clamp(16px, 4vh, 40px) 16px; margin: auto 0; text-align: center; }
-.pp-letter { font-family: var(--hand); font-size: clamp(19px, min(3.6vw, 4.2vh), 34px); line-height: 1.4; color: rgb(52, 34, 26); margin: 0; text-align: left; }
-.pp-letter p { margin: 0 0 0.9em; }
-.pp-w { opacity: 0; display: inline-block; white-space: pre; animation: pp-write 700ms ease forwards; }
-@keyframes pp-write {
-  from { opacity: 0; filter: blur(3px); transform: translateY(3px); }
-  to   { opacity: 1; filter: blur(0); transform: none; }
+.pp-sheet {
+  position: relative; z-index: 0; margin: auto; width: min(100%, max(610px, 66vh)); min-height: min(74vh, 820px); display: flex; flex-direction: column;
+  padding: clamp(22px, 5.4vh, 54px) clamp(22px, 6vw, 56px) clamp(12px, 3vh, 30px); transform: rotate(-.35deg);
 }
-.pp-actions { opacity: 0; pointer-events: none; animation: pp-write 900ms ease forwards; }
-.pp-note.is-done .pp-actions { pointer-events: auto; opacity: 1; animation: none; }
-.pp-note.is-done .pp-w { animation: none; opacity: 1; }
+.pp-letter { flex: 1; }
+.pp-letter canvas { display: block; width: 100%; }
+.pp-cast { position: absolute; inset: 1px; z-index: -2; }
+.pp-paper { visibility: visible; }
+.pp-note:not(.is-flat) .pp-sheet > .pp-paper { opacity: 0; }
+.pp-note.is-flat .pp-folds { display: none; }
+.pp-folds { position: absolute; inset: 0; z-index: -1; perspective: 1500px; perspective-origin: 50% 40%; }
+.pp-panel { position: absolute; left: 0; right: 0; height: 33.34%; transform-style: preserve-3d; }
+.pp-panel canvas { display: block; width: 100%; height: 100%; }
+.pp-panel i { position: absolute; inset: 0; background: rgb(112, 68, 36); opacity: 0; }
+.pp-panel-t { top: 0; transform-origin: 50% 100%; }
+.pp-panel-m { top: 33.33%; }
+.pp-panel-b { top: 66.66%; transform-origin: 50% 0; }
+.pp-note.is-on .pp-panel-t { animation: pp-open-t 1.05s cubic-bezier(.45, .05, .25, 1) .45s both; }
+.pp-note.is-on .pp-panel-b { animation: pp-open-b 1.05s cubic-bezier(.45, .05, .25, 1) .8s both; }
+.pp-note.is-on .pp-panel-t i { animation: pp-lit 1.05s ease .45s both; }
+.pp-note.is-on .pp-panel-b i { animation: pp-lit 1.05s ease .8s both; }
+.pp-note.is-on .pp-cast { animation: pp-cast 1.3s cubic-bezier(.45, .05, .25, 1) .5s both; }
+@keyframes pp-open-t { from { transform: rotateX(-179deg); } 88% { transform: rotateX(3deg); } to { transform: none; } }
+@keyframes pp-open-b { from { transform: rotateX(177.5deg); } 88% { transform: rotateX(-3deg); } to { transform: none; } }
+@keyframes pp-lit { from { opacity: .05; } 45% { opacity: .34; } to { opacity: 0; } }
+@keyframes pp-cast { from { transform: scaleY(.333); } to { transform: none; } }
+.pp-wax { width: 68px; height: 68px; flex: none; filter: drop-shadow(1px 2px 2px rgba(var(--umber), .45)); }
+.pp-wax-shut { position: absolute; left: 50%; top: -22px; margin-left: -34px; transform: rotateX(180deg) translateZ(1px); backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.pp-actions { display: flex; align-items: center; gap: 6px; margin: clamp(4px, 1.6vh, 18px) 0 0 -12px; opacity: 0; pointer-events: none; }
+.pp-actions .pp-wax { margin-left: auto; transform: rotate(9deg); }
+.pp-note.is-done .pp-actions { opacity: 1; pointer-events: auto; transition: opacity 1100ms ease; }
+.pp-note.is-done .pp-actions .pp-wax { animation: pp-press 900ms var(--settle) both; }
+@keyframes pp-press { from { transform: rotate(3deg) scale(1.22); } to { transform: rotate(9deg); } }
+@media (max-width: 460px) {
+  .pp-wax { width: 56px; height: 56px; }
+  .pp-wax-shut { margin-left: -28px; top: -18px; }
+  .pp-btn { font-size: 18px; padding-left: 9px; padding-right: 9px; }
+  .pp-actions { gap: 0; margin-left: -9px; }
+}
 
 /* ---- mute ---- */
 .pp-mute {
-  right: clamp(12px, 2vw, 24px); bottom: clamp(12px, 2vw, 24px);
-  width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
-  background: rgba(var(--paper), 0.3); color: #fff7e8; opacity: 0;
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  right: clamp(8px, 1.6vw, 20px); bottom: clamp(8px, 1.6vw, 20px);
+  width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; color: rgb(var(--cream)); opacity: 0;
+  background: radial-gradient(closest-side, rgba(var(--umber), .26), rgba(var(--umber), 0));
   display: grid; place-items: center; z-index: 5;
-  transition: opacity 800ms ease, background 400ms ease; visibility: visible; pointer-events: auto;
+  transition: opacity 800ms ease; visibility: visible; pointer-events: auto;
 }
-.pp-mute.is-on { opacity: 0.5; }
-.pp-mute:hover, .pp-mute:focus-visible { opacity: 1; background: rgba(var(--paper), 0.5); outline: none; }
-.pp-mute svg { width: 18px; height: 18px; }
-.pp-mute .x { opacity: 0; transition: opacity 400ms ease; }
+.pp-mute.is-on { opacity: .66; }
+.pp-mute:hover, .pp-mute:focus-visible { opacity: 1; }
+.pp-mute:focus-visible { outline: 2px solid rgb(var(--cream)); outline-offset: -3px; }
+.pp-mute svg { width: 23px; height: 23px; }
+.pp-mute .x, .pp-mute .wave { transition: opacity 500ms ease; }
+.pp-mute .x { opacity: 0; }
 .pp-mute[aria-pressed="true"] .x { opacity: 1; }
-.pp-mute[aria-pressed="true"] .wave { opacity: 0.25; }
-
-@media (prefers-reduced-motion: reduce) {
-  .pp-cta { animation: none; }
-  .pp-w { animation-duration: 1ms; animation-delay: 0ms !important; opacity: 1; }
-}
+.pp-mute[aria-pressed="true"] .wave { opacity: 0; }
 
 /* ---- veil: a short fade to paper over scene jumps (back to the title) ---- */
 .pp-veil {
-  inset: 0; pointer-events: none !important;
-  background: radial-gradient(ellipse at center, rgb(var(--paper)), rgb(240, 222, 192));
-  --fade: 450ms;
+  inset: 0; pointer-events: none !important; --fade: 450ms;
+  background-color: rgb(var(--paper)); background-blend-mode: normal, multiply;
+  background-image: linear-gradient(130deg, rgba(255, 252, 244, .55), rgba(188, 158, 130, .28)), var(--tile, none);
 }
 
 /* ---- paper map: ink on a folded sheet, lower left (mute is lower right, hints centre) ---- */
 .pp-map {
-  left: clamp(8px, 1.6vw, 20px); bottom: clamp(8px, 1.6vw, 20px);
-  width: clamp(112px, min(15vw, 24vh), 190px); aspect-ratio: 1;
-  pointer-events: none !important; --fade: 900ms;
+  left: clamp(8px, 1.6vw, 20px); bottom: clamp(8px, 1.6vw, 20px); z-index: 1;
+  width: clamp(120px, min(15.5vw, 25vh), 200px); aspect-ratio: 1;
+  pointer-events: none !important; --fade: 1100ms;
   transform: rotate(-1.2deg); transform-origin: 50% 50%;
 }
-.pp-map canvas {
-  display: block; width: 100%; height: 100%;
-  opacity: 0.35; transition: opacity 120ms linear;
-}
-@media (max-height: 520px) { .pp-map { width: clamp(96px, 22vh, 130px); } }
-/* the first-run hint pill reads over the map on narrow windows */
-.pp-map { z-index: 1; }
+.pp-map canvas { display: block; width: 100%; height: 100%; opacity: 0.35; transition: opacity 120ms linear; }
 .pp-hint { z-index: 2; }
+@media (max-height: 520px) {
+  .pp-map { width: clamp(100px, 27vh, 130px); }
+  .pp-title { padding-top: 7vh; }
+  .pp-leaf { padding: 20px 34px 10px; }
+  .pp-stats { margin-top: 8px; font-size: 15px; line-height: 1.45; }
+  .pp-stats b { font-size: 27px; }
+}
+/* on narrow windows the hint sits above the map, not across it */
+@media (max-width: 700px) { .pp-hint { bottom: 178px; padding-left: 28px; padding-right: 28px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .pp-cta, .pp-glow, .pp-dart, .pp-pen, .pp-under, .pp-leaf, .pp-panel, .pp-panel i, .pp-cast, .pp-wax { animation: none !important; }
+  .pp-glow, .pp-dart, .pp-under { opacity: 1; }
+  .pp-pen { stroke-dashoffset: 0; }
+}

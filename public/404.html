@@ -7,15 +7,36 @@
     <title>Not found · Paper Plane</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <style>
-      html, body { margin: 0; height: 100%; background: #000; color: #fff; font-family: Georgia, serif; }
-      main { min-height: 100%; display: grid; place-content: center; text-align: center; padding: 2rem; }
-      a { color: #fff; }
+      /* a sheet of the game's letter paper, blown against an evening sky (see src/ui/styles.css) */
+      html, body { margin: 0; min-height: 100%; }
+      body {
+        color: #3e2a22; font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", P052, Georgia, "Noto Serif", serif;
+        background: #a98468 linear-gradient(#8f93a3, #c9a68b 52%, #e6bd8a 78%, #a9734f) fixed;
+      }
+      main { box-sizing: border-box; min-height: 100vh; display: grid; place-content: center; padding: 1.5rem; }
+      .sheet {
+        position: relative; box-sizing: border-box; width: min(26rem, 88vw); padding: 2.6rem 1.8rem 1.6rem; text-align: center; transform: rotate(-2.2deg);
+        background:
+          linear-gradient(rgba(96, 64, 40, 0) calc(56% - 14px), rgba(96, 64, 40, .2) 56%, rgba(255, 253, 246, .75) calc(56% + 1px), rgba(255, 253, 246, 0) calc(56% + 18px)),
+          linear-gradient(125deg, rgba(255, 253, 246, .5), rgba(196, 164, 136, .3)),
+          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='320'%3E%3Cfilter id='p' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.035 .05' numOctaves='5' seed='4' stitchTiles='stitch'/%3E%3CfeDiffuseLighting surfaceScale='1.1' lighting-color='%23fff6e4'%3E%3CfeDistantLight azimuth='232' elevation='62'/%3E%3C/feDiffuseLighting%3E%3C/filter%3E%3Crect width='320' height='320' filter='url(%23p)'/%3E%3C/svg%3E") #f8eed9;
+        box-shadow: 0 1px 1px rgba(44, 24, 14, .34), 1px 3px 5px rgba(44, 24, 14, .2), 4px 12px 22px rgba(44, 24, 14, .2), 12px 34px 70px rgba(44, 24, 14, .36);
+      }
+      h1 { margin: 0 0 2.4rem; font-weight: 400; font-size: clamp(1.6rem, 7vw, 2.1rem); line-height: 1.2; text-wrap: balance; }
+      p { margin: 0; }
+      a { display: inline-block; padding: .7rem .4rem; color: #3e2a22; font-style: italic; font-size: 1.2rem; text-decoration: underline #a33a29 1.5px; text-underline-offset: .35em; border-radius: 3px; }
+      a:hover { color: #862a1c; }
+      a:focus-visible { outline: 2px solid #a33a29; outline-offset: 2px; }
+      svg { position: absolute; right: -1.4rem; top: -1.7rem; width: 5.4rem; filter: drop-shadow(3px 7px 6px rgba(44, 24, 14, .35)); }
     </style>
   </head>
   <body>
     <main>
-      <h1>This page blew away</h1>
-      <p><a href="/">Fly the paper plane</a></p>
+      <div class="sheet">
+        <svg viewBox="0 0 26 16" aria-hidden="true"><path d="M1 6.6 25 1 9.8 9.8Z" fill="#fffaf0"/><path d="M9.8 9.8 25 1 16.6 13.8 12.2 10.7Z" fill="#efe0c6"/><path d="M9.8 9.8 25 1 12.2 10.7 10.3 14.6Z" fill="#a98a68"/></svg>
+        <h1>This page blew away</h1>
+        <p><a href="/">Fly the paper plane</a></p>
+      </div>
     </main>
   </body>
 </html>
