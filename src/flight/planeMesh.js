@@ -1,508 +1,526 @@
-// The folded-paper plane: a classic dart with real crease geometry (keel, two-layer
-// wings with an inner fold, slight dihedral and upturned wingtips), two-tone faces
-// (top paper warm, underside cool and shaded) and crisp crease lines.
+// The folded-paper plane: a sheet of letter paper folded into a classic dart.
 //
-// Detail (all procedural):
-//  - every face is subdivided (3x3) so the paper can ripple and crumple;
-//  - a paper grain bump map and fibres, ghost creases from earlier folds, and the
-//    letter itself: faint bleed-through on the outside, the handwritten lines on
-//    the inside of the wings (the underside, mirrored so it reads from below);
-//  - a thin folded edge (the layered leading edges and the trailing edge);
-//  - a cheap "subsurface" warmth: when the sun is behind the paper (from the
-//    camera's view) it glows with the palette's sun colour and the ink shows through;
-//  - a wing flutter: the wingtips flap and a small ripple runs along the trailing
-//    edges, growing with speed and wind;
-//  - crumple(k): the landed letter, creased and slumped (story's vignettes).
+// Shape: the keel is the sheet's centre fold (two walls meeting in a crease at the
+// bottom, a narrow slot between them at the top), each wing leaves the top of its
+// keel wall along a second fold, bows convex the way paper does, and ends in a small
+// upturned tip. Two folded-over flaps lie on each wing, so you can see the layers
+// step down from the nose; every outer edge has the thickness of its layers.
+//
+// Paper: one generated sheet texture in planform space (shared by both faces, so
+// the ink on top really is where it bleeds through below):
+//    R tone (mottle, creases: soft shade either side of a worn, lighter line)
+//    G how many layers of paper lie there       B ink
+// The material is a rough dielectric that light also passes through: the sun (with its
+// shadow) and the sky on the far side of the sheet glow through it, filtered warm, less
+// where layers overlap and where there is ink. No emissive: in the shade it is a sheet
+// of paper in the shade.
+//
+// Motion (flutter, wing flex, crumple) is a deformation in the vertex shader, shared by
+// the shadow pass; normals come from the same function, so nothing is rebuilt per frame.
 //
 //   createPlaneMesh() => { group, update(dt, palette, {speed, bank, windLevel}), tick, setCrumple, reset }
 //     group.userData.paper = { tick(dt, palette, opts), setCrumple(k), reset() } for whoever owns the plane
 //   createTrail(scene) => { update(dt, palette, wingtipL, wingtipR, strength), reset() }
-// Draw calls: plane 2 (paper + creases), trail 1.
+// Draw calls: plane 1, trail 1 (only in strong air).
 import * as THREE from 'three';
 import { sunDirection } from '../core/palette.js';
+import { noiseTexture } from '../core/noiseTex.js';
 
-
-// Key points (local: forward -Z, up +Y, right +X), authored at unit scale (tail edge
-// z = +0.4, nose z = -0.65) and scaled by SCALE so the plane reads at chase distance.
+// Local: forward -Z, up +Y, right +X. Authored at unit scale (nose z = -0.65, tail
+// z = +0.4) and scaled so the plane reads at chase distance.
 const SCALE = 1.4;
-const NZ = -0.65 * SCALE, TZ = 0.4 * SCALE;
-const TZ0 = 0.4;
-const P0 = {
-  nose: [0, 0, -0.65],
-  tail: [0, 0, TZ0],                 // spine (top of keel) at the tail
-  // the keel: two layers of paper splayed into a narrow V under the spine, deep
-  // enough (and open enough) to read as a fold below from the chase camera
-  keelTailL: [-0.04, -0.2, TZ0 - 0.03],
-  keelTailR: [0.04, -0.2, TZ0 - 0.03],
-  keelMidL: [-0.022, -0.14, -0.1],    // slight belly below the nose→keelTail line
-  keelMidR: [0.022, -0.14, -0.1],
-  foldL: [-0.14, 0.05, TZ0],         // inner fold line: the inner panels rise from the spine in a V
-  foldR: [0.14, 0.05, TZ0],
-  tipL: [-0.46, 0.15, TZ0 - 0.02],   // wingtip trailing corner (clear dihedral, tips up)
-  tipR: [0.46, 0.15, TZ0 - 0.02],
-  wingletL: [-0.485, 0.23, TZ0 - 0.05], // upturned winglet corner
-  wingletR: [0.485, 0.23, TZ0 - 0.05],
-  tipFrontL: [-0.43, 0.14, TZ0 - 0.24],
-  tipFrontR: [0.43, 0.14, TZ0 - 0.24],
-};
-const P = Object.fromEntries(Object.entries(P0).map(([k, v]) => [k, v.map((c) => c * SCALE)]));
-const NAMES = Object.keys(P);
-const NI = Object.fromEntries(NAMES.map((n, i) => [n, i]));
+const NOSE = -0.65, TAIL = 0.4, LEN = TAIL - NOSE;
+const ROWS = 18, TIP_ROW = 14;    // rows of the wing's grid; the row where the tip begins
+const TIP_Z = NOSE + LEN * (TIP_ROW / ROWS); // where the leading edge meets the wingtip
+const TIP_X = 0.43, TIP_X2 = 0.46; // half span there, and at the trailing corner
+const KEEL_D = 0.2;               // keel depth at the tail
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const mix = (a, b, k) => a + (b - a) * k;
 
-// Faces as triangles of named points. Each is emitted twice (top and underside).
-// [a, b, c, shadeTop, shadeBottom] — shade is a per-face multiplier for the two-tone look.
-const FACES = [
-  // left wing: inner panel (spine to fold, brightest), outer panel (fold to tip,
-  // a step darker so the crease reads), leading panel, winglet (darkest)
-  ['nose', 'foldL', 'tail', 1.0, 0.8],
-  ['nose', 'tipL', 'foldL', 0.86, 0.74],
-  ['nose', 'tipFrontL', 'tipL', 0.93, 0.72],
-  ['tipFrontL', 'wingletL', 'tipL', 0.78, 0.68],
-  // right wing
-  ['nose', 'tail', 'foldR', 1.0, 0.8],
-  ['nose', 'foldR', 'tipR', 0.86, 0.74],
-  ['nose', 'tipR', 'tipFrontR', 0.93, 0.72],
-  ['tipFrontR', 'tipR', 'wingletR', 0.78, 0.68],
-  // keel: two layers of paper hanging under the spine, in the wings' shadow
-  ['nose', 'keelTailL', 'tail', 0.66, 0.6],
-  ['nose', 'keelMidL', 'keelTailL', 0.66, 0.6],
-  ['nose', 'tail', 'keelTailR', 0.66, 0.6],
-  ['nose', 'keelTailR', 'keelMidR', 0.66, 0.6],
-];
-
-const CREASES = [
-  ['nose', 'tail'], ['nose', 'foldL'], ['nose', 'foldR'], ['nose', 'tipFrontL'], ['nose', 'tipFrontR'],
-  ['tipFrontL', 'tipL'], ['tipFrontR', 'tipR'], ['nose', 'keelTailL'], ['nose', 'keelTailR'],
-];
-
-// Outer paper edges that get a thin folded thickness (layered leading edges, trailing edge).
-const EDGES = [
-  ['nose', 'tipFrontL', 1.6], ['tipFrontL', 'wingletL', 1.0], ['wingletL', 'tipL', 0.8], ['tipL', 'foldL', 0.8], ['foldL', 'tail', 1.1],
-  ['nose', 'tipFrontR', 1.6], ['tipFrontR', 'wingletR', 1.0], ['wingletR', 'tipR', 0.8], ['tipR', 'foldR', 0.8], ['foldR', 'tail', 1.1],
-  ['keelMidL', 'keelTailL', 0.8], ['keelMidR', 'keelTailR', 0.8],
-];
-const EDGE_T = 0.0075 * SCALE;  // a few layers of paper (thicker on the leading edges)
-
-// Flutter weights: how much each point moves with the paper flutter.
-const FLUTTER = { tipL: 1, tipR: 1, wingletL: 1.3, wingletR: 1.3, tipFrontL: 0.6, tipFrontR: 0.6, foldL: 0.25, foldR: 0.25, keelTailL: 0.3, keelTailR: 0.3 };
-// Crumple: how the named points slump (unit space, scaled by k * SCALE).
-const SLUMP = {
-  tipL: [0.08, -0.16, 0.02], tipR: [-0.06, -0.12, 0.03],
-  wingletL: [0.1, -0.24, 0.04], wingletR: [-0.09, -0.2, 0.02],
-  tipFrontL: [0.05, -0.08, 0.03], tipFrontR: [-0.04, -0.1, 0.0],
-  foldL: [0.03, -0.03, -0.02], foldR: [-0.02, -0.02, -0.03],
-  nose: [0.03, -0.05, 0.05], keelTailL: [0.02, 0.05, 0], keelTailR: [-0.01, 0.06, 0],
-};
-
-const SUB = 3; // each face is split into SUB*SUB triangles
-
-/** Unfolded-sheet UV for a point (0..1 across the sheet), wings spread flat, keel beyond the spine. */
-function sheetUv(name, p, side) {
-  const v = (p[2] - NZ) / (TZ - NZ); // nose 0 → tail 1
-  if (name.startsWith('keel')) return [0.5 + side * (0.08 + (Math.abs(p[1]) / SCALE) * 0.9), v];
-  return [0.5 + (p[0] / SCALE) * 0.95, v];
+/** Half span of the flat part of the wing at z. */
+const halfSpan = (z) => (z < TIP_Z ? 0.004 + (TIP_X - 0.004) * ((z - NOSE) / (TIP_Z - NOSE)) : mix(TIP_X, TIP_X2, (z - TIP_Z) / (TAIL - TIP_Z)));
+/** Half width of the slot between the keel walls (closed at the nose, sprung open at the tail). */
+const slot = (z) => 0.0025 + 0.02 * ((z - NOSE) / LEN) ** 1.6;
+/** Height of the wing surface: dihedral, bowed convex across the span, a breath of camber along it. */
+function wingY(x, z) {
+  const a = Math.abs(x), r = (z - NOSE) / LEN;
+  const bow = a * (0.47 - 0.33 * a);
+  return bow + 0.012 * Math.sin(r * Math.PI) * smooth(0.02, 0.25, a) - 0.01 * smooth(0.75, 1, r) * smooth(0.1, 0.4, a);
 }
 
-/** Deterministic hash of a rest position → [-1, 1] (same for a point shared by two faces). */
-function hash3(x, y, z, k) {
-  const qx = Math.round(x * 2000), qy = Math.round(y * 2000), qz = Math.round(z * 2000);
-  let h = (qx * 73856093) ^ (qy * 19349663) ^ (qz * 83492791) ^ (k * 2654435761);
-  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
-  h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
-  h ^= h >>> 15;
-  return ((h >>> 0) / 4294967295) * 2 - 1;
-}
+// ---------------------------------------------------------------- the sheet texture
+const SHEET = 1024;   // drawing units across the sheet
+const SHEET_PX = 512; // the texture itself
+const HEART = [0.752, 0.93]; // where the small heart is painted (planform 0..1, v down)
+// flaps, planform points per side (x mirrored): [root end z, leading edge end z]
+const FLAPS = [[0.1, 0.1], [-0.2, -0.13]];
 
-// ---------------------------------------------------------------- textures
-const rnd = (() => { let s = 12345; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; })();
+/** Planform -> canvas pixels (nose at the top, his writing upright seen from behind). */
+const cx = (x) => (x + 0.5) * SHEET;
+const cy = (z) => ((z - NOSE) / LEN) * SHEET;
 
-/**
- * 1024x512 sheet: left half the outside of the paper (grain, ghost creases, the
- * letter faintly bleeding through, mirrored), right half the inside (ruled lines
- * and the handwriting).
- */
-function makeLetterTexture() {
-  const W = 1024, H = 512, HW = 512;
-  const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
-  if (!canvas) return null;
-  canvas.width = W; canvas.height = H;
-  const g = canvas.getContext('2d');
-  const paper = (x0) => {
-    const grad = g.createLinearGradient(x0, 0, x0 + HW, H);
-    grad.addColorStop(0, '#fbf6ec');
-    grad.addColorStop(1, '#f1e8d8');
-    g.fillStyle = grad;
-    g.fillRect(x0, 0, HW, H);
-    // fibres and a fine mottle
-    for (let i = 0; i < 1400; i++) {
-      g.fillStyle = `rgba(120,100,80,${0.012 + rnd() * 0.022})`;
-      g.fillRect(x0 + rnd() * HW, rnd() * H, 1 + rnd() * 3, 1);
-    }
-    for (let i = 0; i < 260; i++) {
-      g.fillStyle = `rgba(255,255,250,${0.05 + rnd() * 0.06})`;
-      g.beginPath(); g.arc(x0 + rnd() * HW, rnd() * H, 2 + rnd() * 6, 0, Math.PI * 2); g.fill();
+function makeSheetTexture() {
+  if (typeof document === 'undefined') return null;
+  let seed = 12345;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const layer = () => { const c = document.createElement('canvas'); c.width = c.height = SHEET_PX; const g = c.getContext('2d'); g.scale(SHEET_PX / SHEET, SHEET_PX / SHEET); return g; };
+  const N = SHEET;
+  const path = (g, pts) => { g.beginPath(); pts.forEach(([x, z], i) => (i ? g.lineTo(cx(x), cy(z)) : g.moveTo(cx(x), cy(z)))); };
+  const flapPts = (f, s) => [[0, NOSE - 0.02], [s * slot(f[0]), f[0]], [s * halfSpan(f[1]), f[1]], [s * 0.004, NOSE - 0.02]];
+
+  // ---- R: tone
+  const t = layer();
+  t.fillStyle = 'rgb(204,204,204)'; t.fillRect(0, 0, N, N);
+  for (let i = 0; i < 90; i++) { // cloudy formation: pulp is never even
+    const x = rnd() * N, y = rnd() * N, r = 30 + rnd() * 110, v = rnd() < 0.5 ? 255 : 90;
+    const rg = t.createRadialGradient(x, y, 0, x, y, r);
+    rg.addColorStop(0, `rgba(${v},${v},${v},0.05)`); rg.addColorStop(1, `rgba(${v},${v},${v},0)`);
+    t.fillStyle = rg; t.fillRect(x - r, y - r, 2 * r, 2 * r);
+  }
+  for (let i = 0; i < 800; i++) { // fibres
+    const v = rnd() < 0.5 ? 245 : 120, x = rnd() * N, y = rnd() * N, a = rnd() * 6.28, l = 4 + rnd() * 12;
+    t.strokeStyle = `rgba(${v},${v},${v},${0.05 + rnd() * 0.1})`; t.lineWidth = 0.8 + rnd() * 0.6;
+    t.beginPath(); t.moveTo(x, y); t.quadraticCurveTo(x + Math.cos(a) * l, y + Math.sin(a) * l, x + Math.cos(a + 0.8) * l * 1.6, y + Math.sin(a + 0.8) * l * 1.6); t.stroke();
+  }
+  /** A fold: soft shade either side, a worn lighter line that breaks up along its length. */
+  const crease = (x0, z0, x1, z1, k = 1) => {
+    const X0 = cx(x0), Y0 = cy(z0), X1 = cx(x1), Y1 = cy(z1);
+    const line = (w, style) => { t.strokeStyle = style; t.lineWidth = w; t.beginPath(); t.moveTo(X0, Y0); t.lineTo(X1, Y1); t.stroke(); };
+    t.lineCap = 'round';
+    line(22, `rgba(70,70,70,${0.035 * k})`); line(12, `rgba(60,60,60,${0.05 * k})`); line(6, `rgba(50,50,50,${0.08 * k})`);
+    const n = Math.ceil(Math.hypot(X1 - X0, Y1 - Y0) / 7);
+    for (let i = 0; i < n; i++) {
+      const a = i / n, b = (i + 1.3) / n;
+      t.strokeStyle = `rgba(255,255,255,${(0.12 + 0.6 * rnd() * rnd()) * k})`; t.lineWidth = 1 + rnd() * 1.6;
+      t.beginPath(); t.moveTo(mix(X0, X1, a), mix(Y0, Y1, a) + rnd() - 0.5); t.lineTo(mix(X0, X1, b), mix(Y0, Y1, b) + rnd() - 0.5); t.stroke();
     }
   };
-  const writing = (x0, mirror, ink, ruled) => {
-    g.save();
-    g.beginPath(); g.rect(x0, 0, HW, H); g.clip();
-    g.translate(x0 + HW / 2, H / 2);
-    if (mirror) g.scale(-1, 1);
-    g.rotate(Math.PI / 2); // lines run along the plane's length
-    g.translate(-HW / 2, -H / 2);
-    if (ruled) {
-      g.strokeStyle = 'rgba(110,130,170,0.16)';
-      g.lineWidth = 1;
-      for (let y = 40; y < H; y += 26) { g.beginPath(); g.moveTo(16, y); g.lineTo(HW - 16, y); g.stroke(); }
-      g.strokeStyle = 'rgba(190,110,110,0.14)'; // the margin
-      g.beginPath(); g.moveTo(22, 0); g.lineTo(22, H); g.stroke();
-    }
-    g.fillStyle = ink;
-    g.font = 'italic 21px "Snell Roundhand", "Segoe Script", "Apple Chancery", cursive';
-    const lines = [
-      'my dear,', 'I tried to say this out loud', 'three times and lost my nerve,', 'so the wind can carry it.',
-      'every evening on the way home', 'I take the long way past', 'the plaza, just in case.', 'the light is gold there',
-      'and so are you.', 'if this reaches you,', 'look up. I’ll be at the', 'window, grinning.', 'always,', '— me',
-    ];
-    lines.forEach((t, i) => g.fillText(t, 28 + (i % 3) * 6, 36 + i * 26 - 4));
-    // a small heart after the signature
-    g.beginPath();
-    const hx = 110, hy = 36 + 13 * 26 - 10;
-    g.moveTo(hx, hy + 8);
-    g.bezierCurveTo(hx - 10, hy, hx - 5, hy - 8, hx, hy - 2);
-    g.bezierCurveTo(hx + 5, hy - 8, hx + 10, hy, hx, hy + 8);
-    g.fill();
-    g.restore();
-  };
-  const ghostCreases = (x0) => {
-    // creases from the folds before this one (he folded it more than once)
-    const lines = [[0.5, 0.02, 0.18, 0.98], [0.5, 0.02, 0.82, 0.98], [0.08, 0.35, 0.92, 0.35], [0.5, 0, 0.5, 1], [0.22, 0.6, 0.62, 0.15]];
-    for (const [a, b, c, d] of lines) {
-      for (const [off, col] of [[0, 'rgba(110,90,70,0.10)'], [1.5, 'rgba(255,255,255,0.32)']]) {
-        g.strokeStyle = col; g.lineWidth = 1.2;
-        g.beginPath(); g.moveTo(x0 + a * HW + off, b * H); g.lineTo(x0 + c * HW + off, d * H); g.stroke();
+  for (const s of [-1, 1]) {
+    // the shade each folded-over flap throws on the layer below, along its free edge
+    for (const f of FLAPS) {
+      const [a, b] = [[s * slot(f[0]), f[0]], [s * halfSpan(f[1]), f[1]]];
+      for (const [w, k] of [[34, 0.05], [18, 0.08], [8, 0.12]]) {
+        t.strokeStyle = `rgba(30,30,30,${k})`; t.lineWidth = w;
+        t.beginPath(); t.moveTo(cx(a[0]), cy(a[1])); t.lineTo(cx(b[0]), cy(b[1])); t.stroke();
       }
     }
-  };
-  paper(0); paper(HW);
-  ghostCreases(0); ghostCreases(HW);
-  writing(0, true, 'rgba(52,58,96,0.10)', false);   // the outside: faint bleed-through, mirrored
-  writing(HW, false, 'rgba(46,54,104,0.42)', true); // the inside of the wings: the letter
-  // soft vignette toward the edges (paper looks handled)
-  for (const x0 of [0, HW]) {
-    const v = g.createRadialGradient(x0 + HW / 2, H / 2, HW * 0.25, x0 + HW / 2, H / 2, HW * 0.75);
-    v.addColorStop(0, 'rgba(0,0,0,0)');
-    v.addColorStop(1, 'rgba(90,70,40,0.10)');
-    g.fillStyle = v;
-    g.fillRect(x0, 0, HW, H);
+    crease(s * 0.004, NOSE + 0.01, s * slot(TAIL), TAIL, 1.3);           // the wing fold
+    crease(s * 0.004, NOSE + 0.01, s * TIP_X, TIP_Z, 1.1);               // the folded leading edge
+    crease(s * TIP_X, TIP_Z, s * TIP_X2, TAIL, 1);                       // the upturned tip
+    crease(s * 0.01, NOSE + 0.05, s * 0.235, TAIL, 0.55);                // creases from earlier folds
+    crease(s * 0.1, TAIL, s * 0.44, 0.2, 0.3);
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  crease(-0.42, 0.262, 0.42, 0.25, 0.5);                                 // once folded in three, like a letter
+  // handled edges: a faint toning toward the trailing edge and the tips
+  const eg = t.createLinearGradient(0, cy(TAIL - 0.05), 0, N);
+  eg.addColorStop(0, 'rgba(60,60,60,0)'); eg.addColorStop(1, 'rgba(60,60,60,0.14)');
+  t.fillStyle = eg; t.fillRect(0, 0, N, N);
+
+  // ---- G: layers (n / 4)
+  const l = layer();
+  l.fillStyle = 'rgb(64,64,64)'; l.fillRect(0, 0, N, N);
+  for (const s of [-1, 1]) {
+    FLAPS.forEach((f, i) => { path(l, flapPts(f, s)); l.closePath(); l.fillStyle = i ? 'rgb(192,192,192)' : 'rgb(128,128,128)'; l.fill(); });
+    l.lineCap = 'butt'; l.strokeStyle = 'rgb(150,150,150)'; l.lineWidth = 13; // the narrow hem of the leading edge
+    path(l, [[0, NOSE], [s * TIP_X, TIP_Z]]); l.stroke();
+  }
+
+  // ---- B: ink (his letter; upright seen from behind, turned where the paper is folded over)
+  const w = layer();
+  w.fillStyle = '#000'; w.fillRect(0, 0, N, N);
+  const lines = [
+    'my dear,', 'I tried to say this out loud', 'three times and lost my nerve,', 'so the wind can carry it.',
+    'every evening on the way home', 'I take the long way past', 'the plaza, just in case.', 'the light is gold there',
+    'and so are you.', 'if this reaches you,', 'look up. I’ll be at the', 'window, grinning.', 'always,', '— me',
+  ];
+  const write = (g, text, x, y, size) => {
+    // word by word: the pen's pressure and the baseline wander a little
+    g.font = `italic ${size}px "Snell Roundhand", "Segoe Script", "Apple Chancery", "Dancing Script", "URW Chancery L", cursive`;
+    for (const word of text.split(' ')) {
+      const v = Math.round(165 + rnd() * 80);
+      g.fillStyle = `rgb(${v},${v},${v})`;
+      g.save(); g.translate(x, y + (rnd() - 0.5) * 3); g.rotate((rnd() - 0.5) * 0.03); g.fillText(word, 0, 0); g.restore();
+      x += g.measureText(word + ' ').width;
+    }
+  };
+  const page = lines.slice(1, 12).join(' ').split(' ');
+  write(w, lines[0], 130, 470, 44);
+  for (let y = 522, i = 0; y < 1000; y += 46) {
+    // fill the measure, the way a letter is written; the last lines are the goodbye
+    if (y > 900) { write(w, y > 950 ? lines[13] : lines[12], y > 950 ? 640 : 590, y, 44); continue; }
+    let row = '';
+    w.font = 'italic 44px cursive';
+    while (w.measureText(row).width < 760) row += page[i++ % page.length] + ' ';
+    write(w, row.trim(), 92 + rnd() * 16, y, 40);
+  }
+  for (const s of [-1, 1]) {
+    for (let k = 0; k < 2; k++) { // the flaps: other lines of the same page, at the angle of the fold
+      w.save(); path(w, flapPts(FLAPS[k], s)); w.closePath(); w.clip();
+      w.fillStyle = '#000'; w.fillRect(0, 0, N, N);
+      w.translate(N / 2, cy(-0.25)); w.rotate(s * (k ? -1.95 : 0.98));
+      for (let i = -7; i < 8; i++) write(w, lines[(i + 14 + k * 5) % 12] + ' ' + lines[(i + 19) % 12], -330, i * 44, 40);
+      w.restore();
+    }
+  }
+  // the heart after his name
+  w.fillStyle = 'rgb(200,200,200)';
+  const hx = HEART[0] * N, hy = HEART[1] * N;
+  w.beginPath(); w.moveTo(hx, hy + 15);
+  w.bezierCurveTo(hx - 21, hy, hx - 11, hy - 17, hx, hy - 4);
+  w.bezierCurveTo(hx + 11, hy - 17, hx + 21, hy, hx, hy + 15);
+  w.fill();
+
+  // one channel each, added into the final sheet
+  const out = layer();
+  out.fillStyle = '#000'; out.fillRect(0, 0, N, N);
+  for (const [g, c] of [[t, '#f00'], [l, '#0f0'], [w, '#00f']]) {
+    g.globalCompositeOperation = 'multiply'; g.fillStyle = c; g.fillRect(0, 0, N, N);
+    out.globalCompositeOperation = 'lighter'; out.drawImage(g.canvas, 0, 0, N, N);
+  }
+  const tex = new THREE.CanvasTexture(out.canvas);
+  tex.colorSpace = THREE.NoColorSpace; // data
+  tex.anisotropy = 8;
+  tex.name = 'letter-sheet';
   return tex;
 }
 
-/** Fine paper grain for the bump map (tiles). */
-function makeGrainTexture() {
-  if (typeof document === 'undefined') return null;
-  const c = document.createElement('canvas');
-  c.width = c.height = 256;
-  const g = c.getContext('2d');
-  const img = g.createImageData(256, 256);
-  for (let i = 0; i < 256 * 256; i++) {
-    const v = 128 + (rnd() - 0.5) * 70;
-    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
-    img.data[i * 4 + 3] = 255;
+// ---------------------------------------------------------------- geometry
+/** Every patch of the sheet: a grid of fn(u, v) -> [x, y, z] (unit scale), its normal on the +y / outer side. */
+function sheetGeometry() {
+  const pos = [], nor = [], tan = [], uv = [], prop = [], idx = [];
+  const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _n = new THREE.Vector3(), P = new THREE.Vector3();
+  const at = (fn, u, v, o) => o.fromArray(fn(u, v));
+  /**
+   * opts: want = the direction the front should face; layers (0 = read the sheet), keel (0|1),
+   * shade = fn(u, v) baked occlusion; uvOf = fn(x, y, z) -> planform point.
+   */
+  function patch(fn, nu, nv, { want = [0, 1, 0], layers = 0, keel = 0, shade = null, uvOf = null } = {}) {
+    const base = pos.length / 3;
+    const W = new THREE.Vector3(...want);
+    // which way round the grid runs, judged mid-patch
+    at(fn, 0.51, 0.5, _a).sub(at(fn, 0.5, 0.5, P)); at(fn, 0.5, 0.51, _b).sub(P);
+    const flip = _n.crossVectors(_a, _b).dot(W) < 0 ? -1 : 1;
+    for (let j = 0; j <= nv; j++) {
+      for (let i = 0; i <= nu; i++) {
+        const u = i / nu, v = j / nv, e = 1e-3;
+        at(fn, u, v, P);
+        at(fn, Math.min(1, u + e), v, _a).sub(at(fn, Math.max(0, u - e), v, _b)); const T = _a.clone();
+        at(fn, u, Math.min(1, v + e), _a).sub(at(fn, u, Math.max(0, v - e), _b));
+        _n.crossVectors(T, _a);
+        // where a patch runs to a point (the nose) its grid has no slope of its own: borrow the facing
+        if (_n.lengthSq() < 1e-14) { _n.copy(W); T.set(W.y, W.z, W.x).cross(W); if (flip < 0) _n.negate(); }
+        T.normalize(); _n.normalize();
+
+        _n.multiplyScalar(flip);
+        pos.push(P.x * SCALE, P.y * SCALE, P.z * SCALE);
+        nor.push(_n.x, _n.y, _n.z); tan.push(T.x, T.y, T.z);
+        const [sx, sz] = uvOf ? uvOf(P.x, P.y, P.z) : [P.x, P.z];
+        uv.push(sx + 0.5, 1 - (sz - NOSE) / LEN);
+        prop.push(layers / 4, keel, shade ? shade(u, v) : 1);
+      }
+    }
+    for (let j = 0; j < nv; j++) {
+      for (let i = 0; i < nu; i++) {
+        const a = base + j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1;
+        if (flip > 0) idx.push(a, b, d, a, d, c); else idx.push(a, d, b, a, c, d);
+      }
+    }
   }
-  g.putImageData(img, 0, 0);
-  // fibres
-  for (let i = 0; i < 500; i++) {
-    g.strokeStyle = `rgba(${rnd() < 0.5 ? '255,255,255' : '0,0,0'},${0.08 + rnd() * 0.1})`;
-    g.lineWidth = 1;
-    const x = rnd() * 256, y = rnd() * 256, a = rnd() * Math.PI, l = 3 + rnd() * 9;
-    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+  /** The visible thickness of an edge: a small rounded lip from the surface down, along curve fn(t). */
+  function lip(fn, out, thick, n, layers) {
+    patch((u, v) => {
+      const p = fn(u), a = v * Math.PI, k = thick * SCALE_T;
+      return [p[0] + out[0] * Math.sin(a) * k * 0.5, p[1] - (1 - Math.cos(a)) * 0.5 * k, p[2] + out[1] * Math.sin(a) * k * 0.5];
+    }, n, 3, { want: [out[0], 0.6, out[1]], layers });
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(5, 3);
-  return tex;
+  const SCALE_T = 0.0034;
+
+  for (const s of [-1, 1]) {
+    const wing = (u, v) => {
+      // rows run nose -> tail (bunched at the ends), columns root -> tip fold; the tail edge sweeps a touch
+      const z0 = mix(NOSE, TAIL, v), hw = halfSpan(z0), r = slot(z0);
+      const x = mix(r, hw, u), z = z0 - 0.02 * u * u * smooth(0.6, 1, v);
+      return [s * x, wingY(x, z), z];
+    };
+    patch(wing, 9, ROWS, { shade: (u) => mix(0.8, 1, smooth(0, 0.12, u)) });
+    // the upturned tip: a crease, then a gentle curl up
+    patch((u, v) => {
+      const e = wing(1, mix(TIP_ROW / ROWS, 1, v)), h = u * smooth(0, 0.85, v);
+      return [e[0] + s * 0.03 * h, e[1] + 0.075 * h * (1 + 0.2 * h), e[2] - 0.03 * h * v];
+    }, 4, ROWS - TIP_ROW, { want: [-s, 1, 0], layers: 1.2 });
+    // the flaps folded over on top, their free edges lifting a little
+    FLAPS.forEach((f, i) => {
+      const A = [slot(f[0]), f[0]], B = [halfSpan(f[1]), f[1]];
+      const flap = (u, v) => {
+        const vv = Math.max(v, 0.004);
+        const x = mix(0.0026, mix(A[0], B[0], u), vv), z = mix(NOSE, mix(A[1], B[1], u), vv);
+        const lift = 0.0016 * (i + 1) + (0.0075 + 0.004 * s * (i ? -1 : 1)) * v ** 7 * Math.sin(Math.PI * (0.12 + 0.76 * u));
+        return [s * x, wingY(x, z) + lift, z];
+      };
+      patch(flap, 6, 12, { shade: (u) => mix(0.84, 1, smooth(0, 0.12, u)) });
+      lip((q) => flap(q, 1), [s * 0.35, 0.93], 1.1, 6, 2);
+    });
+    // keel wall: from the wing fold down to the centre crease, bellied out very slightly
+    const wall = (u, v) => {
+      const z0 = mix(NOSE, TAIL, v), r = v, d = KEEL_D * r ** 0.94;
+      const y = -d * u, z = z0 - 0.03 * u * r;
+      return [s * (slot(z0) * (1 - u) ** 0.9 + 0.0012 + 0.01 * r * Math.sin(Math.PI * u) * (1 - 0.4 * u)), y, z];
+    };
+    patch(wall, 5, 12, {
+      want: [s, 0, 0], layers: 2.2, keel: 1, uvOf: (x, y, z) => [s * (0.12 - y * 1.35), z],
+      shade: (u) => mix(0.72, 1, smooth(0, 0.5, u)),        // the wing shades the top of the keel
+    });
+    // outer edges: the folded leading edge is several sheets thick, the trailing edges one
+    lip((q) => wing(1, q * (TIP_ROW / ROWS)), [s * 0.88, -0.47], 3, TIP_ROW, 3);
+    lip((q) => wing(q, 1), [0, 1], 1, 9, 1.4);
+    lip((q) => wall(q, 1), [s * 0.2, 1], 1, 5, 2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('aTan', new THREE.Float32BufferAttribute(tan, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('aPaper', new THREE.Float32BufferAttribute(prop, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+// ---------------------------------------------------------------- shaders
+// The sheet's movement. uFlex: [lift flex, bank flex, left tip, right tip], uRipple:
+// [amplitude, phase], uCrumple 0..1. In plane space (scaled).
+const DEFORM = /* glsl */`
+uniform vec4 uFlex; uniform vec2 uRipple; uniform float uCrumple;
+float ppTri( float x ) { return abs( fract( x ) - 0.5 ) * 2.0; }
+vec3 ppDeform( vec3 q ) {
+  vec3 p = q / ${SCALE.toFixed(2)};
+  float side = p.x < 0.0 ? -1.0 : 1.0;
+  float s = clamp( abs( p.x ) / 0.46, 0.0, 1.15 );
+  float r = clamp( ( p.z + 0.65 ) / 1.05, 0.0, 1.0 );
+  float wing = s * s;
+  // the wings bend like springs: more toward the tips and the trailing edge
+  p.y += wing * ( 0.45 + 0.55 * r ) * ( uFlex.x + side * uFlex.y );
+  p.y += wing * s * r * ( side < 0.0 ? uFlex.z : uFlex.w );
+  // a small wave running aft along the free trailing edge, alive only where nothing holds the paper
+  float free = smoothstep( 0.12, 0.95, s ) * r * r * r;
+  p.y += uRipple.x * free * ( sin( p.x * 13.0 + p.z * 9.0 - uRipple.y ) + 0.5 * sin( p.z * 17.0 - abs( p.x ) * 11.0 - uRipple.y * 1.37 ) );
+  // the open tail of the keel breathes sideways
+  p.x += uRipple.x * 0.35 * r * r * smoothstep( 0.0, -0.18, p.y ) * sin( uRipple.y * 0.8 + p.y * 14.0 );
+  // landed: the wings slump unevenly, the nose is bent, the whole sheet buckles along sharp folds
+  if ( uCrumple > 0.0 ) {
+    float k = uCrumple;
+    p.y -= k * wing * ( side < 0.0 ? 0.2 : 0.155 ) * ( 0.75 + 0.35 * r );
+    p.x -= k * side * wing * 0.07;
+    float nose = smoothstep( -0.38, -0.65, p.z );
+    p.y -= k * nose * 0.045; p.x += k * nose * nose * 0.03; p.z += k * nose * 0.04;
+    if ( p.y < 0.0 ) p.y *= 1.0 - 0.25 * k;
+    float b = ppTri( p.x * 2.1 + p.z * 1.3 + 0.2 ) + 0.7 * ppTri( p.x * -1.7 + p.z * 3.1 + 0.6 ) + 0.45 * ppTri( p.x * 5.3 + p.z * 0.9 );
+    p.y += k * ( b - 1.05 ) * 0.045 * ( 0.35 + 0.65 * s );
+  }
+  return p * ${SCALE.toFixed(2)};
+}
+`;
+
+const PAPER_PARS = /* glsl */`
+uniform sampler2D uSheet; uniform sampler2D uNoise; uniform float uCrumple; uniform float uSize; uniform vec3 uLamps;
+varying vec3 vPaper; varying vec3 vRest;
+// slopes of a sheet buckled along straight folds: flat facets that meet in sharp creases
+vec3 ppFacets( vec2 q ) {
+  vec2 g = vec2( 0.0 ); float worn = 0.0;
+  vec3 ph[ 5 ];
+  ph[ 0 ] = vec3( 2.1, 1.3, 0.2 ); ph[ 1 ] = vec3( -1.7, 3.1, 0.6 ); ph[ 2 ] = vec3( 5.3, 0.9, 0.0 ); ph[ 3 ] = vec3( 3.4, -4.6, 0.35 ); ph[ 4 ] = vec3( -6.9, -5.2, 0.8 );
+  for ( int i = 0; i < 5; i ++ ) {
+    float x = dot( q, ph[ i ].xy ) + ph[ i ].z, s = sin( x * 6.2831853 ), w = 0.1 + fwidth( x ) * 6.2831853;
+    float a = 1.0 / length( ph[ i ].xy );
+    g += ph[ i ].xy * a * clamp( s / w, -1.0, 1.0 ) * ( 0.6 + 0.4 * a );
+    worn += ( 1.0 - smoothstep( 0.0, w, abs( s ) ) ) * 0.4;
+  }
+  return vec3( g, min( worn, 1.0 ) );
+}
+`;
+
+function paperMaterial(sheet, uniforms) {
+  const mat = new THREE.MeshStandardMaterial({ color: 0xece5d8, roughness: 0.68, metalness: 0, side: THREE.DoubleSide });
+  mat.shadowSide = THREE.DoubleSide;
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms, { uSheet: { value: sheet }, uNoise: { value: noiseTexture() } });
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+attribute vec3 aTan; attribute vec3 aPaper; varying vec3 vPaper; varying vec3 vRest; varying vec2 vSheet;
+uniform vec3 uSunWorld;
+${DEFORM}`)
+      .replace('#include <beginnormal_vertex>', `
+vec3 ppP = ppDeform( position );
+vec3 objectNormal = cross( ppDeform( position + aTan * 0.02 ) - ppP, ppDeform( position + cross( normal, aTan ) * 0.02 ) - ppP );
+objectNormal = normalize( objectNormal + normal * 1e-6 );
+vPaper = aPaper; vRest = position / ${SCALE.toFixed(2)}; vSheet = uv;`)
+      .replace('#include <begin_vertex>', 'vec3 transformed = ppP;')
+      // The sun's shadow map is far too coarse for a 1.4 m plane to shade itself: look it up
+      // two metres toward the sun, so only the city (never the plane) can shade the paper.
+      .replace('#include <shadowmap_vertex>', `#ifdef USE_SHADOWMAP
+worldPosition.xyz += uSunWorld * 2.0;
+#endif
+#include <shadowmap_vertex>`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec2 vSheet;\n${PAPER_PARS}`)
+      .replace('#include <map_fragment>', `
+vec4 ppS = texture2D( uSheet, vSheet );
+vec4 ppN = texture2D( uNoise, vSheet * 3.1 );
+vec4 ppF = texture2D( uNoise, vSheet.yx * vec2( 9.7, 8.3 ) + 0.37 );
+float ppLayers = vPaper.x > 0.0 ? vPaper.x * 4.0 : ppS.g * 4.0;
+bool ppTop = gl_FrontFacing != ( vPaper.y > 0.5 );   // the written side: on top of the wings, inside the keel
+vec3 ppFold = ppFacets( vec2( vRest.x + vRest.y * vPaper.y, vRest.z ) );
+diffuseColor.rgb *= clamp( ppS.r * 1.25, 0.0, 1.25 ) * vPaper.z * ( 0.955 + 0.09 * ppF.g ) * ( 1.0 + ( ppFold.z - 0.25 ) * 0.09 * uCrumple );
+float ppInk = ppS.b * ( 0.75 + 0.5 * ppN.r );
+float ppHeart = 1.0 - smoothstep( 0.028, 0.032, distance( vSheet, vec2( ${HEART[0]}, ${(1 - HEART[1]).toFixed(3)} ) ) );
+vec3 ppInkCol = mix( vec3( 0.035, 0.05, 0.14 ), vec3( 0.42, 0.06, 0.07 ), ppHeart );
+diffuseColor.rgb = mix( diffuseColor.rgb, ppInkCol, ppInk * ( ppTop ? 0.62 : 0.07 ) );`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp( roughnessFactor + ( ppF.g - 0.5 ) * 0.25 - ( ppTop ? ppInk * 0.12 : 0.0 ), 0.3, 1.0 );')
+      .replace('#include <normal_fragment_maps>', `
+{
+  // fibre bump, and the shallow facets of a sheet that has been folded and handled (deep once it is crumpled)
+  float ppH = ( ppF.g * 0.00045 + ppF.r * 0.0009 + ppN.r * 0.0026 ) * uSize;
+  vec3 dpx = dFdx( vViewPosition ), dpy = dFdy( vViewPosition );
+  vec3 r1 = cross( dpy, normal ), r2 = cross( normal, dpx );
+  float det = dot( dpx, r1 );
+  vec3 bump = sign( det ) * ( dFdx( ppH ) * r1 + dFdy( ppH ) * r2 );
+  vec3 n2 = abs( det ) * normal + bump * faceDirection;
+  if ( dot( n2, n2 ) > 1e-16 ) normal = normalize( n2 );
+  float amp = 0.03 + 0.035 * ppN.r + 0.3 * uCrumple * ( 0.45 + ppN.r );
+  vec3 slope = ( viewMatrix * vec4( ppPlaneX, 0.0 ) ).xyz * ppFold.x + ( viewMatrix * vec4( ppPlaneZ, 0.0 ) ).xyz * ppFold.y;
+  slope -= normal * dot( slope, normal );
+  normal = normalize( normal + slope * amp * faceDirection );
+}`)
+      .replace('#include <lights_fragment_begin>', `#include <lights_fragment_begin>
+// Light through the sheet: what falls on the far side comes out here, filtered warm by the
+// pulp, less through every extra layer and through the ink. Paper scatters forward a little,
+// so it glows most when we look toward the sun.
+vec3 ppThrough = exp( - ppLayers * vec3( 0.5, 0.64, 0.86 ) ) * ( 1.0 - 0.45 * ppInk ) * ( 0.86 + 0.28 * ppN.r );
+#if NUM_DIR_LIGHTS > 0
+{
+  float back = saturate( - dot( normal, directLight.direction ) );
+  float ahead = saturate( - dot( geometryViewDir, directLight.direction ) );
+  reflectedLight.directDiffuse += directLight.color * ppThrough * RECIPROCAL_PI * back * ( 0.9 + 1.5 * ahead * ahead * ahead );
+}
+#endif`)
+      .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+#if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_CUBE_UV )
+irradiance += getIBLIrradiance( - geometryNormal ) * ppThrough * 0.8;
+#endif`);
+    // after dusk: the glow of the lamps and lit windows, which are not lights in the scene
+    // (the same warm key the people get, see story/characterMaterial.js)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `float ppKey = 0.5 + 0.5 * dot( normal, normalize( vec3( 0.45, 0.8, 0.4 ) ) );
+outgoingLight += diffuseColor.rgb * uLamps * ( ppKey * ppKey * ppKey + 0.2 * ppThrough );
+#include <opaque_fragment>`);
+    sh.fragmentShader = sh.fragmentShader.replace('uniform sampler2D uSheet;', 'uniform vec3 ppPlaneX; uniform vec3 ppPlaneZ; uniform sampler2D uSheet;');
+  };
+  mat.customProgramCacheKey = () => 'letter-paper';
+  return mat;
 }
 
 // ---------------------------------------------------------------- the plane
 export function createPlaneMesh() {
   const group = new THREE.Group();
   group.name = 'plane';
-
-  // ---- paper: subdivided faces (top + underside) and the folded edges, one geometry.
-  // Every vertex is a weighted mix of up to three named points, so flutter and
-  // crumple move the whole sheet consistently.
-  const verts = []; // { a, b, c, wa, wb, wc, rest:[x,y,z], down, uv:[u,v], col:[r,g,b], tri }
-  const RIDGE = { tail: 0.66, nose: 0.86, foldL: 1.06, foldR: 1.06, tipL: 0.9, tipR: 0.9, tipFrontL: 0.98, tipFrontR: 0.98 };
-  const shadeAt = (name, shade0, under) => (under ? shade0 : shade0 * (RIDGE[name] ?? 1));
-  const colOf = (s, under) => (under ? [s * 0.9, s * 0.94, s * 1.04] : [s, s * 0.985, s * 0.94]);
-  let tri = 0;
-
-  for (const [a, b, c, top, bottom] of FACES) {
-    const side = P[a][0] + P[b][0] + P[c][0] < 0 ? -1 : 1;
-    for (const under of [false, true]) {
-      const shade0 = under ? bottom : top;
-      const sideUv = under ? -side : side;
-      const cornerUv = [a, b, c].map((n) => {
-        const [u, v] = sheetUv(n, P[n], sideUv);
-        return under ? [0.5 + (1 - u) * 0.5, v] : [u * 0.5, v];
-      });
-      const cornerCol = [a, b, c].map((n) => colOf(shadeAt(n, shade0, under), under));
-      const make = (i, j) => {
-        // barycentric grid point: i steps toward b, j steps toward c
-        const wb = i / SUB, wc = j / SUB, wa = 1 - wb - wc;
-        const mix = (arr) => arr[0].map((_, k) => arr[0][k] * wa + arr[1][k] * wb + arr[2][k] * wc);
-        return {
-          a: NI[a], b: NI[b], c: NI[c], wa, wb, wc,
-          rest: mix([P[a], P[b], P[c]]), down: 0,
-          uv: mix(cornerUv), col: mix(cornerCol),
-        };
-      };
-      const emit = (v1, v2, v3) => {
-        // top faces CCW from above; underside reversed
-        const list = under ? [v1, v3, v2] : [v1, v2, v3];
-        for (const v of list) verts.push({ ...v, tri });
-        tri++;
-      };
-      for (let i = 0; i < SUB; i++) {
-        for (let j = 0; j < SUB - i; j++) {
-          emit(make(i, j), make(i + 1, j), make(i, j + 1));
-          if (j < SUB - i - 1) emit(make(i + 1, j), make(i + 1, j + 1), make(i, j + 1));
-        }
-      }
-    }
-  }
-  // folded edges: a thin strip hanging under each outer edge, both windings
-  for (const [a, b, thick] of EDGES) {
-    for (let s = 0; s < SUB; s++) {
-      const w0 = s / SUB, w1 = (s + 1) / SUB;
-      const pt = (w, down) => {
-        const rest = P[a].map((v, k) => v * (1 - w) + P[b][k] * w);
-        const [u, v] = sheetUv(a, rest, rest[0] < 0 ? -1 : 1);
-        return { a: NI[a], b: NI[b], c: NI[a], wa: 1 - w, wb: w, wc: 0, rest, down: down ? EDGE_T * thick : 0, uv: [u * 0.5, v], col: down ? [0.86, 0.83, 0.78] : [1.04, 1.02, 0.97] };
-      };
-      const p00 = pt(w0, false), p10 = pt(w1, false), p01 = pt(w0, true), p11 = pt(w1, true);
-      for (const quad of [[p00, p01, p10, p10, p01, p11], [p00, p10, p01, p10, p11, p01]]) {
-        for (let q = 0; q < 6; q += 3) { for (let k = 0; k < 3; k++) verts.push({ ...quad[q + k], tri }); tri++; }
-      }
-    }
-  }
-
-  const VN = verts.length;
-  const pos = new Float32Array(VN * 3);
-  const uv = new Float32Array(VN * 2);
-  const col = new Float32Array(VN * 3);
-  const baseCol = new Float32Array(VN * 3);
-  const triJitter = new Float32Array(tri);
-  for (let i = 0; i < tri; i++) triJitter[i] = hash3(i, 3, 7, 11);
-  const va = new Uint8Array(VN), vb = new Uint8Array(VN), vc = new Uint8Array(VN);
-  const wts = new Float32Array(VN * 3);
-  const crumple = new Float32Array(VN * 3);   // per-vertex crumple offset (unit k)
-  const ripple = new Float32Array(VN * 2);    // [weight, phase]
-  const downs = new Float32Array(VN);
-  const vtri = new Uint16Array(VN);
-  verts.forEach((v, i) => {
-    va[i] = v.a; vb[i] = v.b; vc[i] = v.c;
-    wts.set([v.wa, v.wb, v.wc], i * 3);
-    uv.set(v.uv, i * 2);
-    baseCol.set(v.col, i * 3);
-    downs[i] = v.down;
-    vtri[i] = v.tri;
-    const [x, y, z] = v.rest;
-    const span = Math.min(1, Math.abs(x) / (0.46 * SCALE));
-    const crush = (0.35 + 0.65 * span) * SCALE;
-    crumple[i * 3] = hash3(x, y, z, 1) * 0.022 * crush;
-    crumple[i * 3 + 1] = hash3(x, y, z, 2) * 0.05 * crush;
-    crumple[i * 3 + 2] = hash3(x, y, z, 3) * 0.018 * crush;
-    // trailing-edge ripple: outer wing, toward the tail
-    const rear = THREE.MathUtils.clamp((z - NZ) / (TZ - NZ), 0, 1);
-    const wing = THREE.MathUtils.smoothstep(Math.abs(x) / SCALE, 0.12, 0.46);
-    ripple[i * 2] = wing * rear * rear;
-    ripple[i * 2 + 1] = z * 7 + Math.sign(x) * 1.3;
-  });
-  col.set(baseCol);
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-
-  const tex = makeLetterTexture();
-  const grain = makeGrainTexture();
-  const mat = new THREE.MeshStandardMaterial({
-    // a cream a little below white, so the low sun doesn't clip the folds' shading to flat white
-    color: 0xe2dacd, map: tex, vertexColors: true, roughness: 0.82, metalness: 0,
-    bumpMap: grain, bumpScale: 0.35,
-    side: THREE.FrontSide, emissive: new THREE.Color(0x000000),
-  });
-  // subsurface-ish warmth: thin paper glows when the sun is behind it
-  const uSunView = { value: new THREE.Vector3(0, 0.3, -1).normalize() };
-  const uGlow = { value: new THREE.Color(0, 0, 0) };
-  mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uSunView = uSunView;
-    sh.uniforms.uGlow = uGlow;
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uSunView;\nuniform vec3 uGlow;')
-      .replace('#include <opaque_fragment>', [
-        'vec3 ppV = normalize(vViewPosition);',
-        'float ppThrough = clamp(-dot(normal, uSunView), 0.0, 1.0);',                   // the sun is on the other side of this face
-        'float ppBack = pow(clamp(dot(-ppV, uSunView), 0.0, 1.0), 2.0);',               // looking toward the sun
-        'outgoingLight += uGlow * diffuseColor.rgb * ppThrough * (0.35 + 0.65 * ppBack);',
-        '#include <opaque_fragment>',
-      ].join('\n'));
+  const geo = sheetGeometry();
+  const uniforms = {
+    uFlex: { value: new THREE.Vector4() }, uRipple: { value: new THREE.Vector2() }, uCrumple: { value: 0 }, uSize: { value: 1 }, uLamps: { value: new THREE.Color(0, 0, 0) },
+    uSunWorld: { value: new THREE.Vector3(0, 0.3, -1).normalize() },
+    ppPlaneX: { value: new THREE.Vector3(1, 0, 0) }, ppPlaneZ: { value: new THREE.Vector3(0, 0, 1) },
   };
-  mat.customProgramCacheKey = () => 'paper-plane-sss';
-  const paper = new THREE.Mesh(geo, mat);
+  const paper = new THREE.Mesh(geo, paperMaterial(makeSheetTexture(), uniforms));
   paper.name = 'plane-paper';
   paper.castShadow = true;    // the sun's shadow box follows the player: a little shadow on roofs and streets
-  paper.receiveShadow = false;
-  const sunWorld = new THREE.Vector3(0, 0.3, -1).normalize();
-  paper.onBeforeRender = (renderer, scene, camera) => {
-    uSunView.value.copy(sunWorld).transformDirection(camera.matrixWorldInverse);
+  paper.receiveShadow = true; // in a building's shade the paper is lit by the sky alone
+  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
+  depth.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${DEFORM}`).replace('#include <begin_vertex>', 'vec3 transformed = ppDeform( position );');
+  };
+  depth.customProgramCacheKey = () => 'letter-paper-depth';
+  paper.customDepthMaterial = depth;
+  paper.onBeforeRender = () => {
+    const e = paper.matrixWorld.elements;
+    uniforms.uSize.value = Math.hypot(e[8], e[9], e[10]);  // small in his hands: so is the relief of the paper
+    uniforms.ppPlaneX.value.set(e[0], e[1], e[2]).normalize();
+    uniforms.ppPlaneZ.value.set(e[8], e[9], e[10]).normalize();
   };
   group.add(paper);
 
-  // ---- crease lines (slightly raised so they don't z-fight)
-  const linePos = new Float32Array(CREASES.length * 6);
-  const lineGeo = new THREE.BufferGeometry();
-  lineGeo.setAttribute('position', new THREE.BufferAttribute(linePos, 3));
-  const lineMat = new THREE.LineBasicMaterial({ color: 0x7a6a5a, transparent: true, opacity: 0.6, depthWrite: false });
-  const creases = new THREE.LineSegments(lineGeo, lineMat);
-  creases.name = 'plane-creases';
-  group.add(creases);
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  geo.boundingSphere.radius *= 1.15; // flutter and crumple stay well inside this
 
-  // ---- animated point positions
-  const live = NAMES.map((k) => new THREE.Vector3().fromArray(P[k]));
-  const liveBy = Object.fromEntries(NAMES.map((k, i) => [k, live[i]]));
+  // ---- animation state
   let t = Math.random() * 10;
+  let phase = t * 9;
   let crumpleK = 0;
-  let rippleAmp = 0;
-  const _c = new THREE.Color();
-  const _w = new THREE.Color(1, 1, 1);
-  const _paperGlow = new THREE.Color(0xffe6c4);
+  const flex = { lift: 0, bank: 0 };
+  const TIP = [0.485, 0.225, 0.35].map((v) => v * SCALE);
+  const tipLocal = { left: new THREE.Vector3(-TIP[0], TIP[1], TIP[2]), right: new THREE.Vector3(TIP[0], TIP[1], TIP[2]) };
 
-  function rebuild() {
-    for (let i = 0; i < VN; i++) {
-      const A = live[va[i]], B = live[vb[i]], C = live[vc[i]];
-      const wa = wts[i * 3], wb = wts[i * 3 + 1], wc = wts[i * 3 + 2];
-      let x = A.x * wa + B.x * wb + C.x * wc;
-      let y = A.y * wa + B.y * wb + C.y * wc - downs[i];
-      let z = A.z * wa + B.z * wb + C.z * wc;
-      if (crumpleK > 0) { x += crumple[i * 3] * crumpleK; y += crumple[i * 3 + 1] * crumpleK; z += crumple[i * 3 + 2] * crumpleK; }
-      const rw = ripple[i * 2];
-      if (rw > 0 && rippleAmp > 0) y += Math.sin(t * 23 + ripple[i * 2 + 1]) * rippleAmp * rw;
-      pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
-    }
-    geo.attributes.position.needsUpdate = true;
-    geo.computeVertexNormals();
-    for (let i = 0; i < CREASES.length; i++) {
-      const pa = liveBy[CREASES[i][0]], pb = liveBy[CREASES[i][1]];
-      const o = i * 6;
-      linePos[o] = pa.x; linePos[o + 1] = pa.y + 0.004; linePos[o + 2] = pa.z;
-      linePos[o + 3] = pb.x; linePos[o + 4] = pb.y + 0.004; linePos[o + 5] = pb.z;
-    }
-    lineGeo.attributes.position.needsUpdate = true;
+  function animate(dt, speed, bank, windLevel) {
+    t += dt;
+    const fast = Math.min(1.6, Math.max(0, speed - 8) / 8), air = Math.min(1, Math.max(0, windLevel));
+    const calm = 1 - crumpleK * 0.92;
+    phase = (phase + dt * (8 + 5 * fast + 5 * air)) % 6283.1853; // the wave runs with the air
+    // the load on the wings: speed and lift bend them up, a bank loads the lower wing; both eased, paper is springy
+    const k = 1 - Math.exp(-dt * 5);
+    flex.lift += (0.008 * fast + 0.022 * air + 0.012 * Math.min(1, Math.abs(bank)) - flex.lift) * k;
+    flex.bank += (THREE.MathUtils.clamp(bank, -1, 1) * 0.022 - flex.bank) * k;
+    const breathe = Math.sin(t * 1.9) * 0.0035 + Math.sin(t * 3.1 + 1) * 0.002;
+    const amp = 0.0045 + 0.005 * fast + 0.012 * air;
+    const tipOf = (o) => (Math.sin(t * 5.3 + o) * 0.6 + Math.sin(t * 8.9 + o * 2.3) * 0.4) * amp;
+    const L = tipOf(0.4), R = tipOf(2.9);
+    uniforms.uFlex.value.set((flex.lift + breathe) * calm, flex.bank * calm, L * calm, R * calm);
+    uniforms.uRipple.value.set((0.0022 + 0.0022 * fast + 0.0055 * air) * calm, phase);
+    tipLocal.left.y = TIP[1] + (flex.lift + breathe - flex.bank + L) * SCALE;
+    tipLocal.right.y = TIP[1] + (flex.lift + breathe + flex.bank + R) * SCALE;
   }
 
-  function placePoints(speed, bank, windLevel) {
-    // flutter grows with speed and wind; two incommensurate frequencies so it never loops visibly
-    const amp = 0.006 + 0.0012 * Math.max(0, speed - 8) + 0.012 * windLevel;
-    rippleAmp = (0.0025 + 0.0006 * Math.max(0, speed - 8) + 0.008 * windLevel) * (1 - crumpleK * 0.8);
-    for (let n = 0; n < NAMES.length; n++) {
-      const k = NAMES[n];
-      const base = P[k];
-      const w = (FLUTTER[k] ?? 0) * (1 - crumpleK * 0.7);
-      const side = base[0] < 0 ? -1 : base[0] > 0 ? 1 : 0;
-      const f = Math.sin(t * 17.0 + side * 1.3) * 0.7 + Math.sin(t * 29.0 + side * 0.4) * 0.3;
-      live[n].set(base[0], base[1] + f * amp * w + side * bank * 0.015 * w, base[2]);
-      const s = SLUMP[k];
-      if (s && crumpleK > 0) live[n].x += s[0] * SCALE * crumpleK, live[n].y += s[1] * SCALE * crumpleK, live[n].z += s[2] * SCALE * crumpleK;
-    }
-    rebuild();
+  function applyPalette(palette, lamps) {
+    uniforms.uLamps.value.setRGB(1, 0.552, 0.254).multiplyScalar(lamps * (palette?.streetLights ?? 0)); // 0xffc48a, linear
+    if (!palette?.sunColor || !Number.isFinite(palette.sunElevation)) return;
+    // toward the shadow-casting light (which never sinks below 0.2 rad, see atmosphere/sky.js)
+    sunFrom.sunElevation = Math.max(0.2, palette.sunElevation); sunFrom.sunAzimuth = palette.sunAzimuth;
+    sunDirection(sunFrom, uniforms.uSunWorld.value);
   }
-
-  function applyPalette(palette) {
-    // palette: paper is lit by the scene; a little hemi-sky self-light keeps it legible at blue hour,
-    // and the creases take the shadowed tone of the sky
-    if (!palette) return;
-    if (palette.hemiSky) {
-      // a faint warm self-light so the paper stays cream (not grey) when it flies through shade
-      mat.emissive.copy(palette.hemiSky);
-      if (palette.sunColor) mat.emissive.lerp(palette.sunColor, 0.4);
-      // at blue hour it catches the warm city light, so the letter stays the brightest thing in frame
-      mat.emissive.lerp(_paperGlow, 0.5 * (palette.streetLights ?? 0));
-      mat.emissive.multiplyScalar(0.09 + 0.2 * (palette.windowGlow ?? 0));
-    }
-    if (palette.hemiGround) lineMat.color.copy(_c.copy(palette.hemiGround).lerp(_w, 0.2));
-    if (palette.sunColor && Number.isFinite(palette.sunElevation)) {
-      sunDirection(palette, sunWorld);
-      // the glow fades as the sun sets below the roofs
-      const sun = Math.min(1, (palette.sunIntensity ?? 1) / 3) * THREE.MathUtils.smoothstep(palette.sunElevation, -0.06, 0.05);
-      uGlow.value.copy(palette.sunColor).multiplyScalar(0.55 * sun);
-    }
-  }
+  const sunFrom = { sunElevation: 0.2, sunAzimuth: 0 };
 
   function setCrumple(k) {
     const next = THREE.MathUtils.clamp(k || 0, 0, 1);
     if (Math.abs(next - crumpleK) < 1e-4) return;
     crumpleK = next;
-    // crinkled facets: each little triangle a touch lighter or darker
-    for (let i = 0; i < VN; i++) {
-      const j = 1 + triJitter[vtri[i]] * 0.16 * crumpleK;
-      col[i * 3] = baseCol[i * 3] * j; col[i * 3 + 1] = baseCol[i * 3 + 1] * j; col[i * 3 + 2] = baseCol[i * 3 + 2] * j;
-    }
-    geo.attributes.color.needsUpdate = true;
-    lineMat.opacity = 0.6 + 0.25 * crumpleK;
-    placePoints(0, 0, 0);
+    uniforms.uCrumple.value = next;
+    animate(0, 0, 0, 0);
   }
 
-  placePoints(11, 0, 0);
-  geo.computeBoundingSphere();
-  // the flutter/crumple stays well inside this; avoid recomputing it every frame
-  geo.boundingSphere.radius *= 1.15;
-  lineGeo.computeBoundingSphere();
-  lineGeo.boundingSphere.radius *= 1.15;
-
+  animate(0, 11, 0, 0);
+  const update = (dt, palette, { speed = 11, bank = 0, windLevel = 0, lamps = 0.16 } = {}) => {
+    animate(dt || 0, speed, bank, windLevel);
+    applyPalette(palette, lamps); // up over the roofs only a little lamplight reaches it; down with people, more
+  };
   const api = {
     /** Self-driven life while someone else (story) owns the plane: flutter, palette. */
-    tick(dt, palette, { speed = 9, bank = 0, windLevel = 0.15 } = {}) {
-      t += dt;
-      placePoints(speed, bank, windLevel);
-      applyPalette(palette);
-    },
+    tick(dt, palette, { speed = 9, bank = 0, windLevel = 0.15 } = {}) { update(dt, palette, { speed, bank, windLevel, lamps: 0.6 }); },
     setCrumple,
     get crumple() { return crumpleK; },
     reset() { setCrumple(0); },
   };
   group.userData.paper = api;
-
-  return {
-    group,
-    tipLocal: { left: liveBy.wingletL, right: liveBy.wingletR },
-    setCrumple,
-    reset: api.reset,
-    tick: api.tick,
-    /** speed m/s, bank rad, windLevel 0..1 */
-    update(dt, palette, { speed = 11, bank = 0, windLevel = 0 } = {}) {
-      t += dt;
-      placePoints(speed, bank, windLevel);
-      applyPalette(palette);
-    },
-  };
+  /** update: speed m/s, bank rad, windLevel 0..1 */
+  return { group, tipLocal, setCrumple, reset: api.reset, tick: api.tick, update };
 }
 
-// ---------------------------------------------------------------- wingtip trail
-const TRAIL_N = 14; // samples per tip (~0.25 s, ends well before the chase camera)
+// ---------------------------------------------------------------- wingtip vapour
+// A breath of vapour off each wingtip in strong air: two short, soft-edged wisps that
+// widen and dissolve. No core line: the profile is a gaussian, broken up by noise.
+const TRAIL_N = 16; // samples per tip (~0.27 s, ends well before the chase camera)
 
 export function createTrail(scene) {
   // one ribbon per wingtip, both in one geometry: 2 tips × TRAIL_N × 2 verts
   const count = 2 * TRAIL_N * 2;
   const pos = new Float32Array(count * 3);
-  const alpha = new Float32Array(count);
+  const data = new Float32Array(count * 3); // [alpha, across -1..1, along]
   const idx = [];
   for (let tip = 0; tip < 2; tip++) {
     const base = tip * TRAIL_N * 2;
@@ -513,17 +531,22 @@ export function createTrail(scene) {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('alpha', new THREE.BufferAttribute(alpha, 1));
+  geo.setAttribute('aVap', new THREE.BufferAttribute(data, 3));
   geo.setIndex(idx);
   const mat = new THREE.ShaderMaterial({
-    uniforms: { uColor: { value: new THREE.Color(0xfff1c9) }, uOpacity: { value: 0 } },
+    uniforms: { uColor: { value: new THREE.Color(0xfff1c9) }, uOpacity: { value: 0 }, uNoise: { value: noiseTexture() } },
     vertexShader: /* glsl */`
-      attribute float alpha; varying float vA;
-      void main() { vA = alpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      attribute vec3 aVap; varying vec3 vVap;
+      void main() { vVap = aVap; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */`
-      uniform vec3 uColor; uniform float uOpacity; varying float vA;
-      void main() { gl_FragColor = vec4(uColor, vA * uOpacity); }`,
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      uniform vec3 uColor; uniform float uOpacity; uniform sampler2D uNoise; varying vec3 vVap;
+      void main() {
+        float n = texture2D(uNoise, vec2(vVap.z * 0.11, vVap.y * 0.09 + vVap.z * 0.02)).r;
+        float across = vVap.y + (n - 0.5) * 0.9;
+        float body = exp(-across * across * 5.0) * (1.0 - vVap.y * vVap.y) * smoothstep(0.25, 0.75, n + 0.15);
+        gl_FragColor = vec4(uColor, vVap.x * uOpacity * body);
+      }`,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
@@ -532,21 +555,22 @@ export function createTrail(scene) {
 
   // ring buffers of preallocated points (no per-frame allocation)
   const ring = [0, 1].map(() => Array.from({ length: TRAIL_N }, () => new THREE.Vector3()));
+  const dist = [new Float32Array(TRAIL_N), new Float32Array(TRAIL_N)]; // metres flown at each sample: the noise stays put in the air
   const head = [0, 0], filled = [0, 0];
-  const at = (k, i) => ring[k][(head[k] - i + TRAIL_N) % TRAIL_N]; // i = 0 is newest
   let opacity = 0;
-  const WIDTH = 0.05;
 
   return {
     mesh,
     reset() { filled[0] = filled[1] = 0; opacity = 0; },
     update(dt, palette, tipL, tipR, strength) {
       opacity += (strength - opacity) * (1 - Math.exp(-dt * 2));
-      mat.uniforms.uOpacity.value = opacity * 0.22;
+      mat.uniforms.uOpacity.value = opacity * 0.16;
       if (palette?.windRibbon) mat.uniforms.uColor.value.copy(palette.windRibbon);
       for (let k = 0; k < 2; k++) {
-        head[k] = (head[k] + 1) % TRAIL_N;
-        ring[k][head[k]].copy(k === 0 ? tipL : tipR);
+        const prev = head[k], tip = k === 0 ? tipL : tipR;
+        head[k] = (prev + 1) % TRAIL_N;
+        dist[k][head[k]] = filled[k] ? (dist[k][prev] + Math.min(5, ring[k][prev].distanceTo(tip))) % 9000 : 0;
+        ring[k][head[k]].copy(tip);
         filled[k] = Math.min(TRAIL_N, filled[k] + 1);
       }
       mesh.visible = opacity > 0.01;
@@ -554,17 +578,19 @@ export function createTrail(scene) {
       for (let k = 0; k < 2; k++) {
         const n = filled[k];
         for (let i = 0; i < TRAIL_N; i++) {
-          const p = at(k, Math.min(i, n - 1));
-          const vI = (k * TRAIL_N + i) * 2;
-          const w = WIDTH * (1 - i / TRAIL_N);
+          const j = (head[k] - Math.min(i, n - 1) + TRAIL_N) % TRAIL_N;
+          const p = ring[k][j], vI = (k * TRAIL_N + i) * 2, q = i / (TRAIL_N - 1);
+          const w = 0.03 + 0.16 * q;                       // it spreads as it slows
+          const a = (1 - q) ** 1.5 * Math.min(1, i / 4) * (i < n ? 1 : 0);
           pos[vI * 3] = p.x; pos[vI * 3 + 1] = p.y + w; pos[vI * 3 + 2] = p.z;
           pos[vI * 3 + 3] = p.x; pos[vI * 3 + 4] = p.y - w; pos[vI * 3 + 5] = p.z;
-          const a = (1 - i / (TRAIL_N - 1)) ** 2 * Math.min(1, i / 3) * (i < n ? 1 : 0);
-          alpha[vI] = a; alpha[vI + 1] = a;
+          data[vI * 3] = data[vI * 3 + 3] = a;
+          data[vI * 3 + 1] = 1; data[vI * 3 + 4] = -1;
+          data[vI * 3 + 2] = data[vI * 3 + 5] = dist[k][j];
         }
       }
       geo.attributes.position.needsUpdate = true;
-      geo.attributes.alpha.needsUpdate = true;
+      geo.attributes.aVap.needsUpdate = true;
     },
   };
 }

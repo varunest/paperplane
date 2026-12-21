@@ -14,6 +14,24 @@ import { shotPosition, orbitAt, composeLook, createStepper, runSync } from './fr
 import { planVignette, planVignetteSteps, ignoreFor, SHOTS, FOUNTAIN_GEO, fountainNear, fountainRadius } from './vignetteFrame.js';
 import { worldProbeSteps } from './worldProbe.js';
 
+/** One ripple, outer radius 1: a soft lit crest, the darker trough behind it, a faint second swell. RGBA vertex colours. */
+function rippleGeo() {
+  const N = 12, g = new THREE.RingGeometry(0.72, 1.0, 72, N).rotateX(-Math.PI / 2);
+  const p = g.attributes.position, c = new Float32Array(p.count * 4);
+  const bell = (x, m, w) => Math.exp(-(((x - m) / w) ** 2));
+  for (let i = 0; i < p.count; i++) {
+    const r = Math.hypot(p.getX(i), p.getZ(i)), a = Math.atan2(p.getZ(i), p.getX(i));
+    const uneven = 0.72 + 0.28 * Math.sin(a * 2 + 0.6) * Math.sin(a * 3 + 1.9); // brighter where it faces the light
+    const crest = bell(r, 0.945, 0.024) * uneven + bell(r, 0.81, 0.03) * 0.35 * uneven, trough = bell(r, 0.88, 0.03) * 0.4;
+    const k = crest / (crest + trough + 1e-4);
+    c[i * 4] = c[i * 4 + 1] = c[i * 4 + 2] = k;
+    c[i * 4 + 3] = Math.min(1, crest + trough) * Math.min(1, (1 - r) / 0.03, (r - 0.72) / 0.03);
+  }
+  for (let i = 3; i < c.length; i += 4) c[i] = Math.max(0, c[i]);
+  g.setAttribute('color', new THREE.BufferAttribute(c, 4));
+  return g;
+}
+
 export const VIGNETTE_IDS = ['dog', 'pigeon', 'fountain', 'pond', 'windowCleaner', 'cafeTable', 'tree'];
 
 const OPTIONS = {
@@ -185,6 +203,7 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
   const owner = { geos: [] };
   const material = makeSoftMaterial();
   const extraMaterials = [];
+  let stoneMat = null; // carving on world stone: lit as the stone is, without the key that lifts the characters
   const instanced = []; // InstancedMeshes: dispose() frees their instance buffers
   const group = new THREE.Group();
   group.name = `vignette:${id}`;
@@ -229,6 +248,8 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
     dispose();
     throw e;
   }
+  // the main bodies ground themselves with a shadow (small parts are below the shadow map's resolution)
+  group.traverse((o) => { if (o.isMesh && o.material === material && o.geometry.attributes.position.count > 2500) o.castShadow = true; });
   group.visible = true;
   director.capture(Math.max(2, camera.position.distanceTo(L)));
   planeCtl.take();
@@ -243,12 +264,12 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
     d.root.rotation.y = 0.18;
     // his spot: a striped woven doormat, a water bowl and a well-loved tennis ball
     const mat = [
-      detail(box([1.05, 0.012, 0.62], 0xb78a5a, [-0.08, 0.006, -0.03]), D.WEAVE, 0.9, 14, 8),
-      detail(box([1.07, 0.013, 0.05], 0x8a4f3e, [-0.08, 0.007, 0.27]), D.WEAVE, 0.8, 14, 1),
-      detail(box([1.07, 0.013, 0.05], 0x8a4f3e, [-0.08, 0.007, -0.33]), D.WEAVE, 0.8, 14, 1),
+      detail(box([1.05, 0.012, 0.62], 0x9a7f58, [-0.08, 0.006, -0.03]), D.WEAVE, 0.9, 14, 8),
+      detail(box([1.07, 0.013, 0.05], 0x6e4238, [-0.08, 0.007, 0.27]), D.WEAVE, 0.8, 14, 1),
+      detail(box([1.07, 0.013, 0.05], 0x6e4238, [-0.08, 0.007, -0.33]), D.WEAVE, 0.8, 14, 1),
       lathe([[0, 0], [0.09, 0], [0.11, 0.05], [0.105, 0.055], [0.085, 0.012], [0, 0.012]], 0x9aa7b4, { pos: [0.55, 0, -0.32], seg: 24 }),
-      cyl(0.088, 0.088, 0.004, 0xbfd6e0, { pos: [0.55, 0.04, -0.32], seg: 24 }),
-      ell([0.035, 0.035, 0.035], 0xd6e05a, [0.5, 0.035, 0.24]),
+      cyl(0.088, 0.088, 0.004, 0x5d6a70, { pos: [0.55, 0.04, -0.32], seg: 24 }),
+      ell([0.035, 0.035, 0.035], 0xb9bf4a, [0.5, 0.035, 0.24]),
       torus(0.034, 0.0035, 0xf4f1e6, { pos: [0.5, 0.035, 0.24], rot: [0.6, 0.3, 0], scale: [1, 0.6, 1] }),
     ];
     for (let i = 0; i < 10; i++) {   // the mat's fringe
@@ -391,11 +412,11 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
     const gap = f ? Math.max(0.35, Math.min(d0 - rSheet, rIn - d0) - 0.06) : 1.1; // open water around the letter
     const tint = new THREE.Color(0xeaf4ff);
     const ringMats = [0, 1, 2, 3].map(() => {
-      const m = new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+      const m = new THREE.MeshBasicMaterial({ color: tint, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
       extraMaterials.push(m);
       return m;
     });
-    const ringGeo = new THREE.RingGeometry(0.955, 1.0, 64).rotateX(-Math.PI / 2);
+    const ringGeo = rippleGeo();
     owner.geos.push(ringGeo);
     const rings = ringMats.map((m) => { const r = new THREE.Mesh(ringGeo, m); r.position.y = 0.014; group.add(r); return r; });
     const ringMax = Math.min(1.03, gap);
@@ -520,19 +541,20 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
           varying vec2 vUv; varying float vFacing;
           ${NOISE}
           void main() {
-            float x = vUv.x * 150.0, y = vUv.y;
+            float x = vUv.x * 230.0, y = vUv.y;
             // falling ribbons: fast and thin, slower broad sheets, wobbling sideways
             float wob = vn(vec2(x * 0.08, y * 2.0 + uTime * 0.6)) * 2.5;
-            float a = vn(vec2(x + wob, y * 4.0 + uTime * 3.4));
-            float b = vn(vec2(x * 0.35 + wob * 0.5, y * 1.6 + uTime * 1.9));
-            float streak = smoothstep(0.52, 0.95, a) * 0.8 + smoothstep(0.45, 0.9, b) * 0.45;
+            float a = vn(vec2(x + wob, y * 1.7 + uTime * 2.6));
+            float b = vn(vec2(x * 0.3 + wob * 0.5, y * 0.9 + uTime * 1.6));
+            float streak = smoothstep(0.35, 1.0, a) * 0.5 + smoothstep(0.3, 0.95, b) * 0.45;
             // the curl over the lip is bright; the foot is torn into spray
-            float lip = smoothstep(0.86, 0.99, y);
+            float lip = smoothstep(0.8, 0.95, y);
+            float crown = 1.0 - smoothstep(0.95, 1.0, y + 0.03 * b); // it slips over the lip, no cut edge
             float foot = 1.0 - smoothstep(0.0, 0.16, y);
             float torn = vn(vec2(x * 0.6, y * 9.0 + uTime * 5.0));
             float edge = pow(1.0 - vFacing, 2.0);
-            float alpha = (0.16 + streak * 0.5 + lip * 0.35 + edge * 0.35) * (1.0 - foot * smoothstep(0.35, 0.8, torn));
-            vec3 col = mix(uDeep, uColor, clamp(0.45 + streak * 0.6 + lip * 0.5 + edge * 0.4, 0.0, 1.0));
+            float alpha = (0.1 + streak * 0.42 + lip * 0.14 + edge * 0.3) * crown * (1.0 - foot * smoothstep(0.35, 0.8, torn));
+            vec3 col = mix(uDeep, uColor, clamp(0.2 + streak * 0.6 + lip * 0.25 + edge * 0.4, 0.0, 1.0));
             gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92) * uOpacity);
           }`,
         transparent: true, depthWrite: false, side: THREE.DoubleSide,
@@ -581,7 +603,9 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
       // made while the camera held (prep), else now
       const geos = plan.prep?.carving ?? [merge(fountainCarving(f))];
       const carved = new THREE.Group();
-      for (const g of geos) { owner.geos.push(g); carved.add(new THREE.Mesh(g, material)); }
+      stoneMat = makeSoftMaterial();
+      extraMaterials.push(stoneMat);
+      for (const g of geos) { owner.geos.push(g); carved.add(new THREE.Mesh(g, stoneMat)); }
       // authored around the fountain's centre, in world axes
       carved.position.set(f.x, 0, f.z);
       group.updateMatrixWorld(true);
@@ -611,15 +635,17 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
         const fade = smoother(segment(time, 0, 0.6));
         sheetMat.uniforms.uTime.value = time;
         sheetMat.uniforms.uOpacity.value = fade;
-        sheetMat.uniforms.uColor.value.copy(tint).lerp(caustic.uniforms.uColor.value, 0.25);
-        if (palette) sheetMat.uniforms.uDeep.value.set(0x9fc8d8).lerp(palette.skyTop, 0.45).multiplyScalar(0.9);
+        // water only gives back the light there is: dimmer once the lamps are what lights it
+        const lit = 1 - 0.5 * (palette?.streetLights ?? 0);
+        sheetMat.uniforms.uColor.value.copy(tint).lerp(caustic.uniforms.uColor.value, 0.25).multiplyScalar(lit);
+        if (palette) sheetMat.uniforms.uDeep.value.set(0x9fc8d8).lerp(palette.skyTop, 0.45).multiplyScalar(0.9 * lit);
         foamMat.uniforms.uTime.value = time;
         foamMat.uniforms.uOpacity.value = fade;
-        foamMat.uniforms.uColor.value.copy(tint);
+        foamMat.uniforms.uColor.value.copy(tint).multiplyScalar(lit);
       }
       // the coins glint as the ripples pass over them
       coinMat.emissive.copy(caustic.uniforms.uColor.value).multiplyScalar(0.12 + 0.08 * Math.sin(time * 3.1));
-      caustic.uniforms.uOpacity.value = 0.16 * smoother(segment(time, 0.2, 1.2));
+      caustic.uniforms.uOpacity.value = 0.16 * (1 - 0.7 * (palette?.streetLights ?? 0)) * smoother(segment(time, 0.2, 1.2));
       const imp = drift.dur;
       const st = time - imp;
       // splash rings (then slow ripples while it floats)
@@ -678,11 +704,11 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
 
     const tint = new THREE.Color(0xeaf4ff);
     const ringMats = [0, 1, 2, 3, 4, 5].map(() => {
-      const m = new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+      const m = new THREE.MeshBasicMaterial({ color: tint, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
       extraMaterials.push(m);
       return m;
     });
-    const ringGeo = new THREE.RingGeometry(0.965, 1.0, 64).rotateX(-Math.PI / 2);
+    const ringGeo = rippleGeo();
     owner.geos.push(ringGeo);
     const rings = ringMats.map((m) => { const r = new THREE.Mesh(ringGeo, m); r.position.y = 0.012; r.renderOrder = 2; group.add(r); return r; });
     const ringMax = Math.min(1.5, toKerb);
@@ -716,7 +742,7 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
       d.root.position.copy(from);
       d.root.rotation.y = Math.atan2(-(to.z - from.z), to.x - from.x);
       group.add(d.root);
-      const wm = new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+      const wm = new THREE.MeshBasicMaterial({ color: tint, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
       extraMaterials.push(wm);
       const wake = new THREE.Mesh(ringGeo, wm);
       wake.position.y = 0.011;
@@ -1018,7 +1044,7 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
     yield;
     for (const sx of [-1, 1]) {
       const cx = sx * 0.66, cz = -0.12;
-      parts.push(detail(cyl(0.2, 0.2, 0.035, 0xc8945a, { pos: [cx, 0.46, cz], seg: 28 }), D.WEAVE, 0.9, 16, 2));
+      parts.push(detail(cyl(0.2, 0.2, 0.035, 0xa98354, { pos: [cx, 0.46, cz], seg: 28 }), D.WEAVE, 0.9, 16, 2));
       parts.push(torus(0.2, 0.012, 0x9a6a3e, { pos: [cx, 0.478, cz], rot: [Math.PI / 2, 0, 0], tseg: 32 }));
       for (const [dx, dz] of [[0.14, 0.14], [-0.14, 0.14], [0.14, -0.14], [-0.14, -0.14]]) {
         parts.push(limb([cx + dx * 1.1, 0, cz + dz * 1.1], [cx + dx * 0.8, 0.45, cz + dz * 0.8], 0.012, iron, 6));
@@ -1037,7 +1063,7 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
 
     // steam: soft sprites rising from both cups
     const steamTex = softDotTexture();
-    const steamMat = new THREE.MeshBasicMaterial({ map: steamTex, transparent: true, opacity: 0.16, depthWrite: false });
+    const steamMat = new THREE.MeshBasicMaterial({ map: steamTex, transparent: true, opacity: 0.022, depthWrite: false });
     extraMaterials.push(steamMat);
     owner.textures = [steamTex];
     const steamGeo = new THREE.PlaneGeometry(0.15, 0.15);
@@ -1070,7 +1096,7 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
         const k = ((time * 0.33 + i / S) % 1);
         const blow = land > 0 ? Math.exp(-land * 1.6) * 0.18 : 0;
         pp.set(c.x + Math.sin(time * 1.3 + i * 1.7 + k * 4) * 0.025 * k + blow * k, c.y + k * 0.3, c.z + Math.cos(time + i + k * 3) * 0.012 * k);
-        sc.setScalar(Math.sin(k * Math.PI) * (0.45 + k * 0.9));
+        sc.setScalar(Math.sin(k * Math.PI) * (0.5 + k * 1.6));
         roll.setFromAxisAngle(FWD, i + time * 0.3 * (i % 2 ? 1 : -1));
         steam.setMatrixAt(i, m4.compose(pp, _q.copy(camQ).multiply(roll), sc));
       }
@@ -1356,6 +1382,7 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
     if (disposed) return;
     t += dt;
     tintSoftMaterial(material, palette, { rim: 0.25, fill: 0.06 });
+    if (stoneMat) tintSoftMaterial(stoneMat, palette, { rim: 0.03, fill: 0.06, key: 0.03 });
     vg(t, dt, palette);
     planeCtl.crumple?.(crumple.k * smoother(segment(t, crumple.t0, crumple.t1)));
     // camera: ease from wherever the chase left it to the framed shot, then a

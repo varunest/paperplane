@@ -108,6 +108,8 @@ export function createLaunch(ctx) {
     root.position.y = A.floorY;
     root.lookAt(_v.copy(root.position).add(A.F));
     ctx.scene.add(root);
+    // he stands inside: the sky lights him from the window's side, the room behind is dim
+    thrower.material.userData.room?.set(A.F.x, A.F.y + 0.25, A.F.z, 0.85);
     resolveTracks();
     mode = 'idle';
     t = 0;

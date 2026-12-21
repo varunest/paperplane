@@ -342,9 +342,9 @@ export function* createHerSceneSteps(ctx) {
     get done() { return done; },
     play,
     update(dt, palette, { cameraMine = true } = {}) {
-      tintSoftMaterial(her.material, palette, { rim: 0.16, fill: 0.05, warm: 0.4, key: 0.5 });
+      tintSoftMaterial(her.material, palette, { rim: 0.16, fill: 0.05, warm: 0.4, key: 0.62 });
       tintSoftMaterial(toteMat, palette, { rim: 0.12, fill: 0.05, warm: 0.3, key: 0.45 });
-      if (palette) paperMat.emissive.copy(PAPER_GLOW).multiplyScalar(0.1 + 0.28 * (palette.streetLights ?? 0));
+      if (palette) paperMat.emissive.copy(PAPER_GLOW).multiplyScalar(0.03 + 0.2 * (palette.streetLights ?? 0));
       if (!playing && !done) { idlePose(dt); her.update(dt); return; }
       t += dt;
       // tote squash as the letter lands
