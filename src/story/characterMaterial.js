@@ -139,8 +139,14 @@ if ( stW > 0.001 && stTile < 4 ) {
   diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( stTex * 1.18 ), stW * ( stTile == 0 ? 0.75 : 1.0 ) );
 }
 // nothing living or worn is one flat colour
-float stN = texture2D( uNoise, vMapUv * 0.37 + vec2( vDtl.y * 0.13, 0.2 ) ).r;
-if ( stTile == 5 ) diffuseColor.rgb *= mix( vec3( 0.97, 0.92, 0.9 ), vec3( 0.99, 1.04, 1.06 ), stN );
+vec4 stNoise = texture2D( uNoise, vMapUv * 0.37 + vec2( vDtl.y * 0.13, 0.2 ) );
+float stN = stNoise.r;
+if ( stTile == 5 ) {
+  diffuseColor.rgb *= mix( vec3( 0.97, 0.92, 0.9 ), vec3( 0.99, 1.04, 1.06 ), stN );
+  // a weight over 1: freckles, faint, where the sun has been
+  float fr5 = saturate( stW - 1.0 ) * ( stW > 1.02 ? smoothstep( 0.58, 0.72, texture2D( uNoise, vMapUv * 1.1 ).g ) : 0.0 );
+  diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.9, 0.79, 0.72 ), fr5 );
+}
 else if ( stW > 0.001 ) diffuseColor.rgb *= 0.9 + 0.2 * stN;
 if ( stTile == 4 ) {
   // the pigeon's neck: thin-film colours that slide from green to violet as the view turns
@@ -166,11 +172,13 @@ const LIGHTS_FRAGMENT = /* glsl */`#include <lights_fragment_begin>
     vec3 sL = stUp, sC = vec3( 0.0 ); float nl = 0.0, toSun = 0.0;
   #endif
   vec3 alb = diffuseColor.rgb;
+  vec3 kH = normalize( vec3( 0.45, 0.8, 0.4 ) * 0.985 + geometryViewDir );   // the lamps' key, see storyKey
   if ( stTile == 5 ) {
     // skin: scattered light wraps past the terminator, red the furthest
     vec3 w = vec3( 0.26, 0.13, 0.08 );
     vec3 wrap = saturate( ( vec3( nl ) + w ) / ( 1.0 + w ) ) - saturate( nl );
     reflectedLight.directDiffuse += sC * alb * RECIPROCAL_PI * ( wrap * 0.9 + vec3( 1.0, 0.42, 0.24 ) * edge * edge * edge * ( 0.05 + 0.95 * toSun ) * 0.36 );
+    stKeySpec = vec3( 0.07 * pow( saturate( dot( normal, kH ) ), 22.0 ) );
   } else if ( stTile == 1 ) {
     // hair: tangents run along v of the strand's uv
     vec3 dp1 = dFdx( vViewPosition ), dp2 = dFdy( vViewPosition );
@@ -179,12 +187,17 @@ const LIGHTS_FRAGMENT = /* glsl */`#include <lights_fragment_begin>
     float tl = dot( T, T );
     if ( tl > 1e-22 ) {
       T *= inversesqrt( tl );
+      // square to the smooth normal: the highlight runs on from facet to facet
+      vec3 Ns = normalize( vNormal );
+      T = normalize( T - Ns * dot( T, Ns ) + 1e-5 );
       float jitter = ( stTex - 0.8 ) * 0.7;
       vec3 T1 = normalize( T + normal * ( jitter - 0.08 ) ), T2 = normalize( T + normal * ( jitter + 0.14 ) );
       vec3 H = normalize( sL + geometryViewDir + 1e-4 ), Hs = normalize( stUp + geometryViewDir + 1e-4 );
       float a1 = dot( T1, H ), a2 = dot( T2, H ), b1 = dot( T1, Hs );
       float lit = smoothstep( -0.25, 0.4, nl );
       reflectedLight.directSpecular += sC * lit * ( 0.05 * pow( max( 1.0 - a1 * a1, 0.0 ), 45.0 ) + alb * 0.3 * pow( max( 1.0 - a2 * a2, 0.0 ), 9.0 ) ) * stW;
+      float k1 = dot( T1, kH ), k2 = dot( T2, kH );
+      stKeySpec = ( 0.09 * pow( max( 1.0 - k1 * k1, 0.0 ), 50.0 ) + alb * 0.6 * pow( max( 1.0 - k2 * k2, 0.0 ), 14.0 ) ) * smoothstep( -0.3, 0.6, dot( normal, kH ) ) * stW;
       stSky = ( 0.03 + alb * 0.55 ) * pow( max( 1.0 - b1 * b1, 0.0 ), 14.0 ) * smoothstep( -0.2, 0.7, dot( normal, stUp ) ) * stW;
     }
     // the sun through the outermost strands
@@ -202,26 +215,39 @@ const LIGHTS_FRAGMENT = /* glsl */`#include <lights_fragment_begin>
 }
 #endif`;
 
+// A neck bends instead of tilting with the skull: below the jaw, vertices (in head space)
+// are turned back by uNeck, the inverse of the head's turn, more and more toward the collar.
+const NECK_VERTEX = /* glsl */`#include <beginnormal_vertex>
+float neckW = smoothstep( 0.0, 1.0, ( 0.012 - position.y - max( 0.0, position.z - 0.018 ) * 1.3 ) / 0.085 );
+vec4 neckQ = normalize( mix( vec4( 0.0, 0.0, 0.0, 1.0 ), uNeck, neckW ) );
+objectNormal = neckTurn( objectNormal, neckQ );`;
+
 /**
  * The story material (see the top of the file). uRim: the warm lamps' rim after
  * dusk, uKey: their glow on the camera's side; both driven by tintSoftMaterial.
  */
-export function makeSoftMaterial({ side = THREE.FrontSide, roughness = 0.86 } = {}) {
+export function makeSoftMaterial({ side = THREE.FrontSide, roughness = 0.86, like = null } = {}) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness, metalness: 0, side });
   m.map = detailTexture();
-  const uRim = { value: new THREE.Color(0, 0, 0) };
-  const uKey = { value: new THREE.Color(0, 0, 0) };
-  const uRoom = { value: new THREE.Vector4(0, 0, -1, 0) };
-  const uSunWorld = { value: new THREE.Vector3(0, 0.3, -1).normalize() };
+  // `like`: another soft material whose light this one shares (it only bends its own neck)
+  const L = like?.userData;
+  if (like) m.emissive = like.emissive;
+  const uRim = { value: L?.rim ?? new THREE.Color(0, 0, 0) };
+  const uKey = { value: L?.key ?? new THREE.Color(0, 0, 0) };
+  const uBounce = { value: L?.bounce ?? new THREE.Color(0, 0, 0) };
+  const uRoom = { value: L?.room ?? new THREE.Vector4(0, 0, -1, 0) };
+  const uSunWorld = { value: L?.sun ?? new THREE.Vector3(0, 0.3, -1).normalize() };
+  const uNeck = { value: new THREE.Quaternion() };
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uRim, uKey, uRoom, uSunWorld, uNoise: { value: noiseTexture() } });
+    Object.assign(sh.uniforms, { uRim, uKey, uBounce, uNeck, uRoom, uSunWorld, uNoise: { value: noiseTexture() } });
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 dtl;\nvarying vec2 vDtl;\nuniform vec3 uSunWorld;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDtl = dtl;')
+      .replace('#include <common>', '#include <common>\nattribute vec2 dtl;\nvarying vec2 vDtl;\nuniform vec3 uSunWorld;\nuniform vec4 uNeck;\nvec3 neckTurn( vec3 v, vec4 q ) { return v + 2.0 * cross( q.xyz, cross( q.xyz, v ) + q.w * v ); }')
+      .replace('#include <beginnormal_vertex>', NECK_VERTEX)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDtl = dtl;\ntransformed = neckTurn( transformed, neckQ );')
       .replace('#include <shadowmap_vertex>', '#ifdef USE_SHADOWMAP\nworldPosition.xyz += uSunWorld * 0.9;\n#endif\n#include <shadowmap_vertex>');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-uniform vec3 uRim; uniform vec3 uKey; uniform vec4 uRoom; uniform sampler2D uNoise;
+uniform vec3 uRim; uniform vec3 uKey; uniform vec3 uBounce; uniform vec4 uRoom; uniform sampler2D uNoise;
 varying vec2 vDtl;`)
       .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>
 #ifdef USE_MAP
@@ -231,7 +257,7 @@ float stSample( vec2 uv, vec2 off, vec2 dx, vec2 dy ) {
 #endif`)
       .replace('#include <map_fragment>', MAP_FRAGMENT)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-vec3 stSky = vec3( 0.0 );
+vec3 stSky = vec3( 0.0 ), stKeySpec = vec3( 0.0 );
 #ifdef USE_MAP
 if ( stTile == 5 ) roughnessFactor = 0.5 + 0.18 * stN;
 else if ( stTile == 4 ) roughnessFactor = 0.42;
@@ -262,13 +288,18 @@ if ( uRoom.w > 0.0 ) {
         'float storyRim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 4.0);',
         'outgoingLight += uRim * storyRim * (0.25 + diffuseColor.rgb);',
         'float storyKey = 0.5 + 0.5 * dot(normal, normalize(vec3(0.45, 0.8, 0.4)));',
-        'outgoingLight += diffuseColor.rgb * uKey * storyKey * storyKey * storyKey;',
+        'outgoingLight += diffuseColor.rgb * uKey * storyKey * storyKey * storyKey + uKey * stKeySpec;',
+        // light coming back up off a page being read
+        'float storyUp = saturate(0.35 + 0.65 * dot(normal, normalize(vec3(-0.1, -0.7, 0.7))));',
+        'outgoingLight += diffuseColor.rgb * uBounce * storyUp * storyUp;',
         '#include <opaque_fragment>',
       ].join('\n'));
   };
   m.customProgramCacheKey = () => 'story-material';
   m.userData.rim = uRim.value;
   m.userData.key = uKey.value;
+  m.userData.bounce = uBounce.value;
+  m.userData.neck = uNeck.value;
   m.userData.room = uRoom.value;
   m.userData.sun = uSunWorld.value;
   return m;

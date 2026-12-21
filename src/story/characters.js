@@ -25,6 +25,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { damp } from './cameraPaths.js';
 import { runSync } from './framing.js';
+import { herHead, herTorso, herLower, herUpperArm, herForearm } from './herFigure.js';
 import { D, makeSoftMaterial, tintSoftMaterial } from './characterMaterial.js';
 
 // ------------------------------------------------------------------ IK (pure)
@@ -948,85 +949,6 @@ function tousledHair(c) {
   return { hp, sway, swayPivot: [0, 0.235, 0.03] };
 }
 
-/** Her hair: an auburn bob tucked behind the ears, a side part, a swept fringe and face-framing strands. */
-function* bobHair(c) {
-  const hp = [], sway = [];
-  const hair = c.hair, hair2 = c.hair2 ?? c.hair, dark = c.hair3 ?? hair;
-  const PART = 0.42;
-  const polarMax = (az) => 0.98 + 1.12 * (1 - Math.cos(az)) / 2 - 0.05 * Math.sin(az) ** 2;
-  hp.push(hairCap(dark, polarMax, (az) => 0.013 + 0.003 * Math.sin(az * 0.5) ** 2, { edge: 0.78 }));
-  // the hanging bob: a bell behind the ears with its ends turned under
-  const bell = [[0.058, 0.064], [0.078, 0.047], [0.1, 0.034], [0.118, 0.035], [0.128, 0.055], [0.131, 0.085], [0.127, 0.118], [0.112, 0.155], [0.085, 0.19]];
-  const bg = new THREE.LatheGeometry(bell.map(([r, y]) => new THREE.Vector2(r, y)), 40, 1.78, Math.PI * 2 - 3.56);
-  bg.scale(0.98, 1, 1.0);
-  hp.push(detail(paint(bg, dark), D.HAIR, 0.85, 6, 1));
-  const rnd = seeded(733);
-  const N = 128;
-  for (let i = 0; i < N; i++) {
-    if (i % 16 === 15) yield;
-    const az = 1.0 + (((i * 0.618034) % 1) * 0.999) * (Math.PI * 2 - 2.0);       // left temple, round the back, right temple
-    const s = az > Math.PI ? az - Math.PI * 2 : az;                 // signed: + her left
-    const sideSign = Math.sign(s);
-    const behindEar = Math.abs(s) < 1.85;
-    const azHang = behindEar ? sideSign * Math.max(Math.abs(s), 1.92 + (1.85 - Math.abs(s)) * 0.35) : s;
-    const r = rnd(), r2 = rnd();
-    const rootAz = Math.abs(s) < 1.6 ? PART + (s - PART) * 0.15 : s;   // the front locks come from the part
-    const rootPolar = Math.abs(s) < 1.6 ? 0.28 + Math.abs(s - PART) * 0.08 : 0.1 + r2 * 0.4;
-    const mid = hairPt(1.05, s * 0.85 + azHang * 0.15, 0.017);
-    const over = hairPt(1.48, azHang, 0.016 + r * 0.008);
-    const rad = Math.hypot(over.x, over.z), ux = over.x / rad, uz = over.z / rad;
-    const at = (rr, y) => new THREE.Vector3(ux * rr, y, uz * rr);
-    const endY = 0.022 + r2 * 0.02;
-    const pts = [
-      hairPt(rootPolar, rootAz, 0.013), mid, over,
-      at(rad + 0.004, 0.08), at(rad + 0.006, endY + 0.012), at(rad - 0.01, endY - 0.004), at(rad - 0.028, endY + 0.006),
-    ];
-    const g = detail(strand(pts, i % 5 === 1 ? hair2 : i % 4 === 0 ? dark : hair, {
-      w: [0.01 + r * r2 * 0.018, 0.007], th: [0.007, 0.004], seg: 16, radial: 5, prof: (t) => (0.85 + 0.25 * Math.sin(Math.PI * t)) * (1 - 0.8 * sstep(0.8, 1, t)), tip: hair2, tipFrom: 0.7,
-      soft: 1.3, up: (p) => _hc.set(p.x, Math.max(0, p.y - 0.11) * 0.5, p.z).normalize(),
-    }), D.HAIR, 0.95, 0.35, 1.5);
-    hp.push(g);
-  }
-  yield;
-  // the swept fringe: from the part across her forehead to the right temple (these sway)
-  for (let i = 0; i < 46; i++) {
-    const k = rnd(), j = rnd() - 0.5, l = rnd(), dp = j * 0.13;
-    const pts = [
-      hairPt(0.42 + dp, PART + 0.1 - k * 0.2, 0.012 + l * 0.003),
-      hairPt(0.85 + k * 0.05 + dp * 1.3, PART - 0.25 - k * 0.2, 0.014 + l * 0.005),
-      hairPt(1.1 + k * 0.03 + dp * 1.1, -0.12 - k * 0.35, 0.013 + l * 0.005),
-      hairPt(1.19 + k * 0.03 + dp, -0.6 - k * 0.3, 0.011 + l * 0.004),
-      hairPt(1.32 + k * 0.04 + dp, -1.0 - k * 0.25, 0.009),
-    ];
-    sway.push(detail(strand(pts, l > 0.7 ? hair2 : l < 0.25 ? dark : hair, { w: [0.008 + l * 0.012, 0.004], th: [0.006, 0.002], up: scalpUp, soft: 1.3, seg: 12, radial: 5, prof: lockProf, tip: hair2, tipFrom: 0.7 }), D.HAIR, 0.95, 0.35, 1));
-  }
-  // loose single strands, lit from behind by the lamps
-  for (let i = 0; i < 34; i++) {
-    const az = rnd() * Math.PI * 2, a = rnd() * 6.28;
-    const pts = growLock(0.2 + rnd() * 1.0, az, [Math.sin(a), -0.6, Math.cos(a)], { len: 0.05 + rnd() * 0.04, steps: 4, off: 0.017, offTip: 0.022 + rnd() * 0.01, gravity: 0.5, twist: (rnd() - 0.5) * 2 });
-    hp.push(detail(strand(pts, hair2, { w: [0.0013, 0.0004], th: [0.001, 0.0004], up: scalpUp, soft: 1.3, seg: 6, radial: 3 }), D.HAIR, 0.5, 0.1, 1));
-  }
-  // face-framing strands in front of the ears
-  for (const sx of [1, -1]) {
-    const a = sx * 1.22;
-    const top = hairPt(0.95, a * 0.9, 0.013);
-    const p1 = hairPt(1.4, a, 0.007);
-    const p2 = new THREE.Vector3(p1.x * 1.04, 0.06, p1.z + 0.004);
-    const p3 = new THREE.Vector3(p1.x * 0.96, 0.035, p1.z + 0.012);
-    sway.push(detail(strand([top, p1, p2, p3], hair2, { w: [0.014, 0.003], th: [0.005, 0.0015], soft: 1.3, up: (p) => _hc.set(p.x, 0, p.z).normalize(), seg: 10, radial: 6, prof: lockProf }), D.HAIR, 0.85, 1, 1));
-  }
-  // the barrette above her left temple: a gold bar with three pearls
-  const gold = c.accent2 ?? 0xf0c35a;
-  const b0 = hairPt(0.86, 1.02, 0.018), b1 = hairPt(1.02, 0.8, 0.019);
-  hp.push(strand([b0, b1], gold, { w: [0.007, 0.007], th: [0.004, 0.004], up: scalpUp, soft: 1.3, seg: 3, radial: 6 }));
-  for (let i = 0; i < 3; i++) {
-    const p = b0.clone().lerp(b1, 0.2 + i * 0.3);
-    const o = scalpUp(p).clone().multiplyScalar(0.004);
-    hp.push(ell([0.0042, 0.0042, 0.0042], 0xfbf4e8, [p.x + o.x, p.y + o.y, p.z + o.z]));
-  }
-  return { hp, sway, swayPivot: [0, 0.2, 0.0] };
-}
-
 /** A painter's cap over short hair (the window cleaner). */
 function capHair(c) {
   const hp = [];
@@ -1188,33 +1110,6 @@ function sneaker(sx, fx, gy, fz, c) {
   return p;
 }
 
-/** Her Mary Janes: a slim sole with a low heel, a rounded toe, the strap and buckle; the instep in tights. */
-function* maryJane(sx, fx, gy, fz, rotY, c) {
-  const p = [];
-  const shoe = c.shoes, shoe2 = c.shoes2 ?? c.shoes;
-  p.push(sole(0.225, 0.082, 0.062, 0.008, 0.07, c.sole ?? 0x2a1d1a, sx));
-  p.push(box([0.05, 0.012, 0.045], c.sole ?? 0x2a1d1a, [0, -0.012, -0.045]));                  // the low heel
-  yield;
-  const up = sculpt((x, y, z) => {
-    const zz = z * 0.105 + 0.045, w = 0.041 * (1 - 0.18 * sstep(0.06, 0.15, zz));
-    const yy = Math.max(0, 0.02 + y * (0.034 - 0.012 * sstep(0.0, 0.14, zz)));
-    return [x * w, yy + 0.001, zz];
-  }, 28, 16, (x, y, z) => [z * 10, y * 10]);
-  paint(up, shoe);
-  paintFn(up, (x, y, z, col) => { if (z > 0.11) mixTo(col, shoe2, 0.6); });
-  p.push(up);
-  yield;
-  // the opening: her instep in tights
-  p.push(ell([0.034, 0.022, 0.05], c.legs ?? c.bottom, [0, 0.045, 0.012], [0.25, 0, 0], 14));
-  p.push(torus(0.034, 0.004, shoe2, { pos: [0, 0.046, -0.002], rot: [Math.PI / 2 + 0.3, 0, 0], scale: [1.05, 1.5, 1], seg: 6, tseg: 22 }));
-  // the strap over the instep, the buckle
-  p.push(strand([[-0.038, 0.03, 0.035], [0, 0.064, 0.04], [0.038, 0.03, 0.035]], shoe2, { w: [0.01, 0.01], th: [0.003, 0.003], seg: 8, radial: 6, up: [0, 1, 0.2] }));
-  p.push(torus(0.0055, 0.0014, c.accent2 ?? 0xf0c35a, { pos: [sx * 0.036, 0.04, 0.036], rot: [0, Math.PI / 2, 0], seg: 4, tseg: 12, scale: [1, 1.3, 1] }));
-  p.push(ell([0.012, 0.006, 0.02], 0xffffff, [sx * 0.012, 0.045, 0.12], [0.3, 0, 0], 8));       // a shine on the toe
-  for (const g of p) { g.rotateY(rotY); g.translate(fx, gy, fz); }
-  return p;
-}
-
 /**
  * Build a stylized person.
  * spec: { pose:'stand'|'sit', seatHeight, scale, colors:{skin, hair, top, top2, bottom, shoes, accent, accent2, iris, ...},
@@ -1235,6 +1130,8 @@ export function* createPersonSteps(spec) {
   root.scale.setScalar(spec.scale ?? 1);
 
   const sitting = spec.pose === 'sit';
+  const her = spec.figure === 'her'; // sculpted on her own (herFigure.js)
+  const lidClose = her ? 0.78 : LID_CLOSE, shoulderX = her ? 0.135 : SHOULDER_X, shoulderY = her ? 0.368 : SHOULDER_Y;
   const hips = new THREE.Group();
   const hipsY = sitting ? 0.09 : 0.92;
   hips.position.set(0, hipsY, sitting ? -0.06 : 0);
@@ -1266,49 +1163,7 @@ export function* createPersonSteps(spec) {
       yield;
     }
   } else {
-    const drop = -(spec.seatHeight ?? 0.45) - 0.09; // hips to ground
-    lower.push(cloth(ell([0.165, 0.11, 0.13], c.bottom, [0, 0.02, -0.01])));
-    // the skirt: one cloth lying over both thighs, dipping between them, spilling to the seat at
-    // the sides and turning down over the knees, its pleats opening toward the hem
-    const skirt = new THREE.PlaneGeometry(1, 1, 56, 26);
-    {
-      const p = skirt.attributes.position;
-      for (let i = 0; i < p.count; i++) {
-        const u = p.getX(i) * 2, v = 0.5 - p.getY(i);        // -1..1 across, 0 waist .. 1 hem
-        const over = sstep(0.72, 0.86, v), down = Math.max(0, v - 0.8) / 0.2;
-        const W = 0.165 + 0.05 * sstep(0, 0.6, v) + 0.012 * down;
-        const au = Math.abs(u), x = W * Math.sign(u) * (au < 0.72 ? au / 0.72 * 0.93 : 0.93 + 0.07 * Math.sin((au - 0.72) / 0.28 * Math.PI / 2));
-        const legs = Math.exp(-(((Math.abs(x) - 0.095) / 0.06) ** 2));
-        const top = 0.076 + 0.036 * legs + 0.03 * sstep(0.25, 0, v);
-        const pleat = Math.cos((u * 0.5 + 0.5) * Math.PI * 2 * 15 + Math.sin(v * 5) * 0.5) * (0.0012 + 0.005 * sstep(0.35, 1, v)) * (1 - 0.8 * sstep(0.55, 0.95, au));
-        const fall = sstep(0.62, 1, au) ** 1.4 * (top + 0.083);   // the sides reach the seat
-        const y = (top - fall) + pleat * (1 - over) - down * (0.075 + 0.012 * Math.cos(u * 9)) * (1 - 0.85 * sstep(0.5, 1, au));
-        const z = -0.1 + 0.6 * Math.min(v, 0.8) / 0.8 + 0.02 * over + pleat * over + 0.012 * Math.sin(down * 2.2) - 0.03 * (1 - legs) * over;
-        p.setXYZ(i, x, Math.max(y, -0.086), z);
-      }
-      skirt.computeVertexNormals();
-      const uv = skirt.attributes.uv;
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 6, uv.getY(i) * 7);
-    }
-    paint(skirt, c.bottom);
-    paintFn(skirt, (x, y, z, col) => {
-      const k = Math.cos((x / 0.43 + 0.5) * Math.PI * 2 * 15) * sstep(0.1, 0.45, z);
-      col.multiplyScalar((0.93 + 0.09 * k) * (1 - 0.4 * sstep(0.02, -0.08, y) * sstep(0.44, 0.4, z)) * (1 - 0.15 * sstep(0.03, 0, Math.abs(x)) * sstep(0.1, 0.3, z)));
-    });
-    lower.push(detail(skirt, D.WEAVE, 0.7, 1, 1));
-    yield;
-    for (const sx of [1, -1]) {
-      const knee = [sx * 0.098, 0.03, 0.43];
-      const ankle = [sx * 0.085, drop + 0.075, 0.5];
-      lower.push(limb([sx * 0.09, 0.0, 0.05], knee, 0.066, c.legs ?? c.bottom));
-      lower.push(ell([0.058, 0.055, 0.06], c.legs ?? c.bottom, knee, null, 14));
-      // shins in tights: a calf, a slim ankle
-      yield;
-      lower.push(shadeAlong(plimb(knee, ankle, [[0, 0.053], [0.25, 0.056], [0.55, 0.045], [0.85, 0.032], [1, 0.031]], c.legs ?? c.bottom, 16), 'y', 0.03, drop + 0.09, 1.08, 0.92));
-      yield;
-      lower.push(...(yield* maryJane(sx, sx * 0.08, drop + 0.018, 0.5, -sx * 0.18, c)));
-      yield;
-    }
+    lower.push(...(yield* herLower(c, -((spec.seatHeight ?? 0.45) / (spec.scale ?? 1)) - 0.09))); // hips to ground
   }
   yield;
   const lowerMesh = makeMesh(lower, material, owner);
@@ -1321,11 +1176,11 @@ export function* createPersonSteps(spec) {
   hips.add(chest);
   const torsoParts = [];
   const knit = (g, ru, rv, w = 0.9) => detail(g, D.KNIT, w, ru, rv);
+  if (her) torsoParts.push(...(yield* herTorso(c)));
+  else {
   // half width and half depth by height: the shoulders slope from the neck and round over
   // the joints, so the sleeves grow out of the body instead of being pinned to it
-  const torsoProfile = spec.outfit === 'cardigan'
-    ? [[-0.02, 0.17, 0.12], [0.05, 0.176, 0.13], [0.16, 0.162, 0.122], [0.27, 0.18, 0.137], [0.34, 0.198, 0.133], [0.385, 0.206, 0.124], [0.415, 0.198, 0.112], [0.438, 0.172, 0.096], [0.458, 0.126, 0.08], [0.478, 0.08, 0.066], [0.495, 0.055, 0.052]]
-    : [[-0.1, 0.165, 0.116], [-0.03, 0.178, 0.127], [0.08, 0.173, 0.12], [0.2, 0.182, 0.128], [0.29, 0.2, 0.138], [0.35, 0.216, 0.139], [0.395, 0.224, 0.133], [0.425, 0.214, 0.12], [0.447, 0.184, 0.103], [0.465, 0.137, 0.085], [0.482, 0.088, 0.071], [0.497, 0.06, 0.056]];
+  const torsoProfile = [[-0.1, 0.165, 0.116], [-0.03, 0.178, 0.127], [0.08, 0.173, 0.12], [0.2, 0.182, 0.128], [0.29, 0.2, 0.138], [0.35, 0.216, 0.139], [0.395, 0.224, 0.133], [0.425, 0.214, 0.12], [0.447, 0.184, 0.103], [0.465, 0.137, 0.085], [0.482, 0.088, 0.071], [0.497, 0.06, 0.056]];
   const TN = 2.35;   // how square the chest is (2 = an ellipse)
   const torsoAt = (y) => {
     const P = torsoProfile;
@@ -1434,55 +1289,6 @@ export function* createPersonSteps(spec) {
       const pts = [[0.088, 0.468], [0.118, 0.442], [0.15, 0.4], [0.175, 0.345]].map(([x, y]) => [sx * x, y, -torsoZ(x, y) - 0.0005]);
       torsoParts.push(knit(strand(pts, c.top3 ?? c.top, { w: [0.009, 0.009], th: [0.0018, 0.0018], seg: 12, radial: 6, up: [sx * 0.5, 0.6, -1], soft: 3 }), 1, 6, 0.7));
     }
-  } else if (spec.outfit === 'cardigan') {
-    // ribbed hem; button band with the opening and five pearl buttons; patch pockets
-    torsoParts.push(knit(torus(0.153, 0.02, c.top, { pos: [0, 0.0, 0], rot: [Math.PI / 2, 0, 0], scale: [1.14, 0.8, 1], tseg: 40 }), 44, 1, 1));
-    const band = [];
-    for (let y = -0.01; y <= 0.43; y += 0.04) band.push([0.004, y, torsoZ(0.004, y) + 0.004]);
-    torsoParts.push(knit(strand(band, c.top, { w: [0.04, 0.03], th: [0.008, 0.008], seg: 18, radial: 6, up: [0, 0, 1] }), 1, 10));
-    torsoParts.push(strand(band.map(([x, y, z]) => [x + 0.001, y, z + 0.004]), c.top3 ?? 0x8a4f55, { w: [0.0024, 0.0024], th: [0.0015, 0.0015], seg: 18, radial: 4, up: [0, 0, 1] }));
-    for (let i = 0; i < 5; i++) {
-      const y = 0.025 + i * 0.075, z = torsoZ(0.004, y) + 0.01;
-      torsoParts.push(ell([0.0095, 0.0095, 0.005], c.top2, [0.004, y, z], null, 14));
-      for (const [dx, dy] of [[-0.003, 0.003], [0.003, 0.003], [-0.003, -0.003], [0.003, -0.003]]) torsoParts.push(ell([0.0013, 0.0013, 0.001], c.top3 ?? 0x8a4f55, [0.004 + dx, y + dy, z + 0.004]));
-    }
-    for (const sx of [1, -1]) {
-      const px = sx * 0.09, py = 0.075, pz = torsoZ(px, py);
-      torsoParts.push(knit(box([0.075, 0.07, 0.012], c.top, [px, py, pz], [0, sx * 0.42, 0]), 3, 3));
-      torsoParts.push(knit(box([0.077, 0.012, 0.014], c.top3 ?? c.top, [px, py + 0.035, pz + 0.001], [0, sx * 0.42, 0]), 6, 1, 1));
-      // soft folds where the arms rest
-      torsoParts.push(ell([0.007, 0.07, 0.01], c.top3 ?? c.top, [sx * 0.125, 0.23, 0.098], [0, 0, sx * 0.5]));
-    }
-    yield;
-    // scarf: a snug knitted wrap low on the neck, knotted at her left collarbone,
-    // two tails over the cardigan (one tucked), cream stripes, a fringe
-    const sc = c.accent, sc2 = c.accent3 ?? 0xf6e3b4;
-    // two loops round the neck, each tilted (low at the front, high behind), soft and uneven
-    const loop = (r, y0, tilt, ph, w, th) => {
-      const pts = [];
-      for (let i = 0; i <= 28; i++) {
-        const a = (i / 28) * Math.PI * 2 + ph;
-        pts.push([Math.sin(a) * r * 1.12, y0 - tilt * Math.cos(a) + 0.004 * Math.sin(a * 3 + ph), Math.cos(a) * r + 0.006]);
-      }
-      return knit(strand(pts, sc, { w: [w, w], th: [th, th], seg: 56, radial: 10, up: [0, 1, 0], prof: (t) => 1 + 0.12 * Math.sin(t * Math.PI * 6 + ph) }), 2, 22, 1);
-    };
-    torsoParts.push(loop(0.07, 0.458, 0.014, 0.9, 0.046, 0.032));
-    torsoParts.push(loop(0.078, 0.478, -0.006, 2.4, 0.038, 0.028));
-    torsoParts.push(knit(ell([0.026, 0.024, 0.02], sc, [0.06, 0.43, 0.09], [0.2, 0.5, 0.3], 14), 2, 2));      // the knot
-    const tail = (pts, w) => {
-      const g = knit(strand(pts, sc, { w: [w, w * 0.95], th: [0.01, 0.009], seg: 16, radial: 8, up: [0, 0, 1], prof: (t) => 1 + 0.05 * Math.sin(t * 9) }), 2, 6);
-      return paintFn(g, (x, y, z, col) => { const k = (pts[0][1] - y) / 0.03; if (k > 2 && Math.abs(k % 3.2 - 2.2) < 0.4) mixTo(col, sc2, 1); });
-    };
-    const t1 = [[0.062, 0.425, 0.104], [0.072, 0.37, torsoZ(0.072, 0.37) + 0.012], [0.078, 0.3, torsoZ(0.078, 0.3) + 0.014], [0.082, 0.235, torsoZ(0.082, 0.235) + 0.015]];
-    const t2 = [[0.056, 0.425, 0.1], [0.04, 0.39, torsoZ(0.04, 0.39) + 0.02], [0.03, 0.33, torsoZ(0.03, 0.33) + 0.02], [0.032, 0.28, torsoZ(0.032, 0.28) + 0.019]];
-    torsoParts.push(tail(t1, 0.05), tail(t2, 0.044));
-    for (const [pts, w] of [[t1, 0.05], [t2, 0.044]]) {
-      const [x, y, z] = pts[pts.length - 1];
-      for (let i = 0; i < 7; i++) {
-        const fx = x + (i / 6 - 0.5) * w * 0.9;
-        torsoParts.push(strand([[fx, y + 0.004, z], [fx + 0.001, y - 0.013, z + 0.002], [fx - 0.001 + (i % 2) * 0.002, y - 0.024 - (i % 3) * 0.003, z + 0.001]], sc, { w: [0.004, 0.0025], th: [0.003, 0.002], seg: 4, radial: 4, up: [0, 0, 1] }));
-      }
-    }
   } else if (spec.outfit === 'overalls') {
     const ov = (g) => detail(g, D.WEAVE, 0.6, 3, 3);
     torsoParts.push(ov(box([0.2, 0.2, 0.04], c.bottom, [0, 0.15, 0.115])));
@@ -1500,6 +1306,7 @@ export function* createPersonSteps(spec) {
     // the shirt's open collar
     for (const sx of [1, -1]) torsoParts.push(strand([[sx * 0.02, 0.5, 0.06], [sx * 0.045, 0.488, 0.074], [sx * 0.06, 0.47, 0.072]], c.top2 ?? c.top, { w: [0.032, 0.014], th: [0.004, 0.003], seg: 6, radial: 6, up: [0, 0.3, 1] }));
   }
+  }
   yield;
   const torsoMesh = makeMesh(torsoParts, material, owner);
   yield;
@@ -1507,11 +1314,16 @@ export function* createPersonSteps(spec) {
 
   // ---- head
   const head = new THREE.Group();
-  head.position.set(0, NECK_Y, 0);
+  head.position.set(0, her ? NECK_Y - 0.012 : NECK_Y, 0);
   head.scale.setScalar(HEAD_SCALE);
   head.rotation.order = 'YXZ';
   chest.add(head);
-  const hp = [yield* headSkin(c, spec)];
+  let hp, H, eyeBits = null;
+  if (her) {
+    const h = yield* herHead(c);
+    hp = h.stat; H = h.hair; eyeBits = h.eyes;
+  } else {
+  hp = [yield* headSkin(c, spec)];
   // the top of the neck belongs to the head: it turns with the skull and slides in the collar
   const nape = plimb(NAPE.a, NAPE.b, NAPE.prof, c.skin, 28);
   paintFn(nape, (x, y, z, col) => {
@@ -1520,7 +1332,6 @@ export function* createPersonSteps(spec) {
   });
   hp.push(nape);
   yield;
-  let eyeBits = null;
   if (spec.face !== false) {
     eyeBits = eyeParts(c, spec);
     hp.push(...eyeBits.stat);
@@ -1528,9 +1339,11 @@ export function* createPersonSteps(spec) {
     hp.push(...(yield* faceParts(c, spec)));
   }
   yield;
-  const H = spec.hair === 'bob' ? (yield* bobHair(c)) : spec.hair === 'cap' ? capHair(c) : spec.hair === 'tousled' ? tousledHair(c) : { hp: [], sway: [], swayPivot: [0, 0.2, 0] };
+  H = spec.hair === 'cap' ? capHair(c) : spec.hair === 'tousled' ? tousledHair(c) : { hp: [], sway: [], swayPivot: [0, 0.2, 0] };
+  }
   yield;
-  const headMesh = makeMesh(hp, material, owner);
+  const neckMaterial = her ? makeSoftMaterial({ like: material }) : null; // her neck bends with the head's turn
+  const headMesh = makeMesh(hp, neckMaterial ?? material, owner);
   yield;
   const hairMesh = H.hp.length ? makeMesh(H.hp, material, owner) : null;
   yield;
@@ -1617,9 +1430,18 @@ export function* createPersonSteps(spec) {
       pole: new THREE.Vector3(sx * 0.6, -0.35, -0.7),
     };
   }
-  const armL = buildArm(1);
+  function* herArm(sx) {
+    const shoulder = new THREE.Group(), elbow = new THREE.Group(), hand = new THREE.Object3D();
+    shoulder.position.set(sx * shoulderX, shoulderY, -0.014);
+    elbow.position.set(0, -L1, 0); hand.position.set(0, -L2, 0.01);
+    chest.add(shoulder); shoulder.add(elbow); elbow.add(hand);
+    shoulder.add(makeMesh(herUpperArm(c, sx, L1), material, owner));
+    elbow.add(makeMesh(yield* herForearm(c, sx), material, owner));
+    return { shoulder, elbow, hand, side: sx, target: new THREE.Vector3(sx * 0.17, 0.0, 0.08), pole: new THREE.Vector3(sx * 0.42, -0.75, -0.55) };
+  }
+  const armL = her ? yield* herArm(1) : buildArm(1);
   yield;
-  const armR = buildArm(-1);
+  const armR = her ? yield* herArm(-1) : buildArm(-1);
   yield;
   const arms = { L: armL, R: armR };
 
@@ -1645,7 +1467,7 @@ export function* createPersonSteps(spec) {
   const _lt = new THREE.Vector3();
 
   function solveArm(arm) {
-    arm.shoulder.position.y = SHOULDER_Y + pose.shrug;
+    arm.shoulder.position.y = shoulderY + pose.shrug;
     _S.copy(arm.shoulder.position);
     solveTwoBone(_S, arm.target, L1, L2, arm.pole, _E, _H);
     _dir.subVectors(_E, _S).normalize();
@@ -1674,9 +1496,9 @@ export function* createPersonSteps(spec) {
 
   function lidPose() {
     const s = THREE.MathUtils.clamp(pose.smile, 0, 1);
-    const rest = Math.min(1, Math.max(0, pose.lids) + s * 0.32);
-    eyes.rotation.x = LID_CLOSE * (rest + (1 - rest) * blinkAmt);
-    lowerLids.rotation.x = -0.42 * s;
+    const rest = Math.min(1, Math.max(0, pose.lids) + s * (her ? 0.12 : 0.32));
+    eyes.rotation.x = lidClose * (rest + (1 - rest) * blinkAmt);
+    lowerLids.rotation.x = -(her ? 0.14 : 0.42) * s;
   }
 
   function hairSpring(dt) {
@@ -1733,6 +1555,7 @@ export function* createPersonSteps(spec) {
     headState.pitch += (pitch + pose.headPitch - headState.pitch) * k;
     headState.roll += (pose.headRoll + Math.sin(time * 0.37) * 0.01 * idle - headState.roll) * k;
     head.rotation.set(headState.pitch - b * 0.012, headState.yaw, headState.roll, 'YXZ');
+    neckMaterial?.userData.neck.copy(head.quaternion).invert();
 
     if (idle > 0) blink(dt); else blinkAmt = 0;
     lidPose();
@@ -1750,6 +1573,7 @@ export function* createPersonSteps(spec) {
   function dispose() {
     root.parent?.remove(root);
     for (const g of owner.geos) g.dispose();
+    neckMaterial?.dispose();
     if (ownsMaterial) material.dispose();
   }
 
@@ -1777,15 +1601,15 @@ export function createThrower() {
 export function createHer(seatHeight = 0.45) { return runSync(createHerSteps(seatHeight)); }
 export function* createHerSteps(seatHeight = 0.45) {
   return yield* createPersonSteps({
-    name: 'her', pose: 'sit', seatHeight, scale: 0.95, hair: 'bob', outfit: 'cardigan', sleeves: 'long',
-    earrings: true, lashes: true,
+    name: 'her', figure: 'her', pose: 'sit', seatHeight, scale: 0.95,
     colors: {
-      skin: 0xf3c9ae, skin2: 0xebb498, skin3: 0xdca088, hair: 0x5f3324, hair2: 0x7b4a33, hair3: 0x3d2118,
-      brow: 0x4e2e22, iris: 0x4f6a3e, iris2: 0xa8a050, lash: 0x2a1a18, lips: 0xbd6e6c, lipLine: 0x8a4a48,
-      top: 0xc98480, top2: 0xf4ead8, top3: 0xc27a7c,
-      bottom: 0x2f5e63, bottom2: 0x284f54, legs: 0x4a3550, shoes: 0x3b2a26, shoes2: 0x4e3832, sole: 0x221816,
-      accent: 0xe7b54f, accent2: 0xf6e3b4, accent3: 0xf4ead8,
-      blush: 0xf0968e, nail: 0xf2b8b4,
+      skin: 0xdcb299, skin2: 0xd2a289, skin3: 0xb87a64, blush: 0xc9766a, nail: 0xe2b3a4,
+      lips: 0xb0685f, lipLine: 0x7a4440, brow: 0x553f30, lash: 0x1d1412, iris: 0x4d4a34, iris2: 0x8a7c4e,
+      hair: 0x47372c, hair2: 0x75604e, hair3: 0x292019, gold: 0xc9a25c,
+      top: 0xa88c83, top3: 0x9c7f77,                    // a dusty-rose jumper
+      accent: 0x9d8864,                                 // a soft ochre scarf
+      bottom: 0x3d443a, legs: 0x26252a,                 // deep moss wool, dark tights
+      shoes: 0x35261f, sole: 0x1c1512,
     },
   });
 }

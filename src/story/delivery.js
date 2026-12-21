@@ -4,7 +4,7 @@
 // her head with a smile. The camera ends on a gentle close-up.
 import * as THREE from 'three';
 import {
-  createHerSteps, makeSoftMaterial, tintSoftMaterial, ell, limb, torus, box, makeMesh, detail, shadeAlong, D,
+  createHerSteps, makeSoftMaterial, tintSoftMaterial, ell, limb, torus, box, makeMesh, detail, paintFn, strand, D,
 } from './characters.js';
 import {
   smoother, easeInOutSine, easeInOutCubic, segment, bezier3, bezier3Tangent, sampleTrack, handheld,
@@ -13,6 +13,7 @@ import { runSync } from './framing.js';
 import { pathFrame } from '../core/path.js';
 import { HER_DISTANCE } from '../core/config.js';
 
+const _h = new THREE.Vector3(), _h2 = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 const FWD = new THREE.Vector3(0, 0, -1);
 const BAG_LEN = 0.34;           // letter length (m) as it slips into the tote
@@ -68,73 +69,89 @@ export function* createHerSceneSteps(ctx) {
   if (along.lengthSq() < 1e-4) along.crossVectors(UP, facing);
   along.normalize();
   tote.lookAt(tote.position.clone().add(facing));
-  const canvas = 0xe9dcc2, strap = 0xc9a77a, stripe = 0x3f6f73;
+  const canvas = 0xcfc4ae, strap = 0x7a5437, green = 0x55663f;
   const weave = (g, w = 0.75, ru = 10, rv = 4) => detail(g, D.WEAVE, w, ru, rv);
+  // a soft canvas bag, not a tub: it slumps, and creases run up from its corners
+  const slump = (x, y, z) => {
+    const a = Math.atan2(x, z), k = y / 0.3;
+    return 0.006 * Math.sin(a * 3 + 0.7 + y * 9) * k + 0.004 * Math.sin(a * 7 - y * 26) * (0.35 + k) + 0.0035 * Math.sin(y * 48 + Math.sin(a * 2) * 2.2) * (1 - k);
+  };
+  const bag = (g, hex) => {
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), l = Math.hypot(x, z) || 1, d = slump(x, y, z);
+      // squarer than an ellipse, and gathered a little under the handles
+      const q = 1 + 0.07 * Math.sin(Math.atan2(x, z * 2.4) * 2) ** 2;
+      p.setXYZ(i, x * q + (x / l) * d, y - 0.006 * Math.cos(x * 20) * (y / 0.3) ** 3, z * q + (z / l) * d);
+    }
+    g.computeVertexNormals();
+    paintGeo(g, hex);
+    paintFn(g, (x, y, z, col) => col.multiplyScalar(0.92 + 9 * slump(x, y, z) - 0.2 * Math.max(0, 1 - y / 0.05)));
+    return g;
+  };
+  const tube = (r0, r1, h, y, seg, rows) => { const g = new THREE.CylinderGeometry(r0, r1, h, seg, rows, true); g.rotateY(Math.PI); g.scale(1, 1, 0.44); g.translate(0, y, 0); return g; };
   const toteParts = [
-    // the canvas body (woven, a little darker toward the bottom), a stripe, the bottom
-    weave(shadeAlong((() => { const g = new THREE.CylinderGeometry(0.155, 0.14, 0.3, 28, 4, true); g.scale(1, 1, 0.42); g.translate(0, 0.15, 0); return paintGeo(g, canvas); })(), 'y', 0, 0.3, 0.84, 1.03)),
-    weave((() => { const g = new THREE.CylinderGeometry(0.158, 0.155, 0.05, 28, 1, true); g.scale(1, 1, 0.43); g.translate(0, 0.2, 0); return paintGeo(g, stripe); })(), 0.6, 12, 1),
-    (() => { const g = new THREE.CircleGeometry(0.14, 22); g.rotateX(-Math.PI / 2); g.scale(1, 1, 0.42); g.translate(0, 0.004, 0); return paintGeo(g, 0xcdbf9f); })(),
-    // a hemmed rim, and a row of stitching under it
-    weave(torus(0.155, 0.006, canvas, { rot: [Math.PI / 2, 0, 0], scale: [1, 0.42, 1], pos: [0, 0.3, 0], tseg: 40 }), 0.5, 30, 1),
-    // handles, stitched on with little square tabs (an X in each)
-    weave(torus(0.085, 0.011, strap, { arc: Math.PI, pos: [0, 0.3, 0.055], tseg: 24 }), 0.7, 12, 1),
-    weave(torus(0.085, 0.011, strap, { arc: Math.PI, pos: [0, 0.3, -0.055], tseg: 24 }), 0.7, 12, 1),
+    weave(bag(tube(0.152, 0.138, 0.3, 0.15, 48, 16), canvas), 0.7, 12, 5),
+    (() => { const g = new THREE.CircleGeometry(0.136, 24); g.rotateX(-Math.PI / 2); g.scale(1, 1, 0.42); g.translate(0, 0.004, 0); return paintGeo(g, 0x8f8571); })(),
+    weave(bag(tube(0.1545, 0.1545, 0.024, 0.287, 48, 2), 0xc3b7a0), 0.6, 14, 0.6),        // the turned hem
   ];
+  // leather handles, standing: flat straps, sewn down on long tabs
   for (const sz of [1, -1]) {
-    for (const sx of [1, -1]) {
-      const x = sx * 0.085, z = sz * 0.0575;
-      toteParts.push(weave(box([0.03, 0.05, 0.004], strap, [x, 0.275, z]), 0.6, 2, 2));
-      toteParts.push(limb([x - 0.011, 0.258, z + sz * 0.003], [x + 0.011, 0.292, z + sz * 0.003], 0.0013, 0x8a6a48, 3));
-      toteParts.push(limb([x + 0.011, 0.258, z + sz * 0.003], [x - 0.011, 0.292, z + sz * 0.003], 0.0013, 0x8a6a48, 3));
+    const zAt = 0.066 * sz, pts = [[-0.062, 0.2, zAt], [-0.06, 0.3, zAt * 1.03], [-0.05, 0.385, zAt * 0.8], [0, 0.43, zAt * 0.55], [0.05, 0.385, zAt * 0.8], [0.06, 0.3, zAt * 1.03], [0.062, 0.2, zAt]];
+    toteParts.push(strand(pts, strap, { w: [0.017, 0.017], th: [0.0042, 0.0042], up: (p) => _h.set(p.x * 3, Math.max(0, p.y - 0.33) * 12, sz * 0.5).normalize(), seg: 34, radial: 8 }));
+    for (const sx of [1, -1]) for (const y of [0.212, 0.272]) toteParts.push(ell([0.0032, 0.0032, 0.0018], 0x9a7a45, [sx * 0.061, y, zAt + sz * 0.0035], null, 8));
+  }
+  yield;
+  // a clothbound book leaning in the bag, a ribbon in its pages
+  const cloth = 0x4a3a3c;
+  const book = [
+    box([0.108, 0.165, 0.022], 0xd9ceb6, [0.002, 0, 0]),
+    weave(box([0.116, 0.172, 0.003], cloth, [0, 0, 0.0125]), 0.4, 6, 8),
+    weave(box([0.116, 0.172, 0.003], cloth, [0, 0, -0.0125]), 0.4, 6, 8),
+    weave(box([0.005, 0.172, 0.028], cloth, [-0.057, 0, 0]), 0.4, 2, 8),
+    box([0.0055, 0.0025, 0.0285], 0xa88c55, [-0.057, 0.055, 0]), box([0.0055, 0.0025, 0.0285], 0xa88c55, [-0.057, 0.047, 0]),
+    strand([[0.02, 0.08, 0.002], [0.022, 0.1, 0.006], [0.027, 0.098, 0.016]], 0x7c3a38, { w: [0.005, 0.004], th: [0.0008, 0.0008], seg: 5, radial: 4, up: [0, 0, 1] }),
+  ].map((g) => { g.rotateZ(0.16); g.rotateX(-0.08); g.rotateY(0.14); g.translate(-0.066, 0.272, -0.006); return g; });
+  toteParts.push(...book);
+  yield;
+  // a small market bunch in brown paper: white daisies, a few dusty stems, eucalyptus
+  const wrap = new THREE.CylinderGeometry(0.056, 0.02, 0.17, 26, 5, true);
+  {
+    const p = wrap.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.atan2(x, z), k = (y + 0.085) / 0.17, q = 1 + 0.09 * Math.sin(a * 5 + y * 20) * k + 0.05 * Math.sin(a * 9 - 1) * k;
+      p.setXYZ(i, x * q, y + 0.014 * Math.sin(a * 2 + 0.6) * k * k, z * q);
+    }
+    wrap.rotateZ(-0.14); wrap.translate(0.07, 0.27, 0.006); wrap.computeVertexNormals();
+  }
+  toteParts.push(weave(paintFn(paintGeo(wrap, 0xa38560), (x, y, z, col) => col.multiplyScalar(0.92 + 0.12 * Math.sin(Math.atan2(x - 0.075, z) * 5 + y * 20))), 0.2, 4, 2));
+  const rnd = (() => { let s = 77; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; })();
+  const root = [0.058, 0.2, 0.004];
+  const stem = (tip, w = 0.0024) => toteParts.push(strand([root, [(root[0] + tip[0]) / 2 + 0.004, (root[1] + tip[1]) / 2 + 0.01, (root[2] + tip[2]) / 2], tip], green, { w: [w, w * 0.7], th: [w, w * 0.7], seg: 5, radial: 4 }));
+  for (let i = 0; i < 9; i++) {
+    // daisies, each turned its own way
+    const a = i * 2.4, r = 0.012 + 0.036 * Math.sqrt((i + 0.4) / 9), c = [0.086 + Math.cos(a) * r, 0.378 + rnd() * 0.034 - r * 0.35, 0.008 + Math.sin(a) * r * 0.85];
+    const face = new THREE.Quaternion().setFromUnitVectors(_h.set(0, 0, 1), _h2.set(Math.cos(a) * r * 14 + (rnd() - 0.5) * 0.4, 0.75, 0.45 + Math.sin(a) * r * 14).normalize());
+    stem(c);
+    const put = (g) => { g.applyQuaternion(face); g.translate(c[0], c[1], c[2]); toteParts.push(g); };
+    const s = 0.8 + rnd() * 0.35;
+    put(ell([0.0042 * s, 0.0042 * s, 0.0024], 0xb98b35, [0, 0, 0.0012], null, 8));
+    for (let k = 0; k < 11; k++) {
+      const b = (k / 11) * Math.PI * 2 + rnd() * 0.2, l = 0.0125 * s * (0.85 + rnd() * 0.25);
+      put(strand([[Math.cos(b) * 0.003, Math.sin(b) * 0.003, 0], [Math.cos(b) * l * 0.65, Math.sin(b) * l * 0.65, 0.0012], [Math.cos(b) * l, Math.sin(b) * l, -0.001 - rnd() * 0.002]], 0xe6e0d3, { w: [0.0032, 0.0034], th: [0.0007, 0.0006], seg: 3, radial: 4, up: [0, 0, 1], prof: (t) => 0.6 + 0.5 * Math.sin(Math.PI * Math.min(1, t * 0.9)) }));
     }
   }
   yield;
-  // a small embroidered heart on the front
-  toteParts.push(ell([0.009, 0.009, 0.003], 0xc4545e, [-0.052, 0.112, 0.064], [0, 0, 0.6]));
-  toteParts.push(ell([0.009, 0.009, 0.003], 0xc4545e, [-0.04, 0.112, 0.064], [0, 0, -0.6]));
-  yield;
-  // a clothbound book leaning in the bag: covers, page block, spine with a gold band, a ribbon
-  const book = [
-    box([0.112, 0.165, 0.024], 0xf3ead6, [0.004, 0, 0]),
-    box([0.118, 0.172, 0.004], 0x2f5a4c, [0, 0, 0.014]),
-    box([0.118, 0.172, 0.004], 0x2f5a4c, [0, 0, -0.014]),
-    box([0.006, 0.172, 0.032], 0x2a5044, [-0.058, 0, 0]),
-    box([0.0065, 0.012, 0.033], 0xd6b25a, [-0.058, 0.05, 0]),
-    box([0.0065, 0.004, 0.033], 0xd6b25a, [-0.058, -0.05, 0]),
-    box([0.05, 0.03, 0.0045], 0xe9dfc8, [0.01, 0.035, 0.0155]),                 // a label on the cover
-    limb([0.02, 0.085, 0.002], [0.026, 0.115, 0.004], 0.0025, 0xb8343f, 3),    // ribbon bookmark
-  ].map((g) => { g.rotateZ(0.2); g.rotateY(0.12); g.translate(-0.058, 0.31, -0.008); return g; });
-  toteParts.push(...book);
-  yield;
-  // flowers in kraft paper: a daisy, a tulip, sprigs of lavender, leaves
-  const kraft = weave((() => { const g = new THREE.CylinderGeometry(0.05, 0.022, 0.17, 14, 1, true); g.rotateZ(-0.12); g.translate(0.075, 0.29, 0.012); return paintGeo(g, 0xc79f6c); })(), 0.35, 4, 2);
-  toteParts.push(kraft);
-  const green = 0x5f8a4a;
-  toteParts.push(limb([0.07, 0.2, 0.0], [0.1, 0.42, 0.012], 0.0045, green, 5));
-  toteParts.push(limb([0.07, 0.2, 0.0], [0.055, 0.4, 0.02], 0.0045, green, 5));
-  toteParts.push(limb([0.075, 0.2, 0.0], [0.07, 0.43, -0.015], 0.0035, green, 5));
-  toteParts.push(limb([0.08, 0.2, 0.0], [0.115, 0.39, -0.01], 0.0035, green, 5));
-  // daisy (faces the front)
-  const daisy = [0.1, 0.425, 0.016];
-  toteParts.push(ell([0.011, 0.011, 0.006], 0xf2c14e, daisy));
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2;
-    toteParts.push(ell([0.014, 0.0045, 0.002], 0xfbf6ee, [daisy[0] + Math.cos(a) * 0.016, daisy[1] + Math.sin(a) * 0.016, daisy[2] - 0.002], [0, 0, a]));
+  for (let i = 0; i < 7; i++) {
+    // eucalyptus: round grey-green leaves in pairs down an arching stem
+    const a = i * 2.1 + 0.5, tip = [0.086 + Math.cos(a) * 0.062, 0.4 + rnd() * 0.045, 0.006 + Math.sin(a) * 0.045];
+    stem(tip, 0.0018);
+    for (let k = 0; k < 7; k++) {
+      const t = 0.62 + k * 0.06, s = 0.0085 * (1.15 - t * 0.55), side = k % 2 ? 1 : -1;
+      const p = [root[0] + (tip[0] - root[0]) * t, root[1] + (tip[1] - root[1]) * t + 0.004, root[2] + (tip[2] - root[2]) * t];
+      toteParts.push(ell([s, s * 0.9, 0.0008], k % 3 ? 0x6d7c62 : 0x7f8b70, [p[0] + side * s * 0.8, p[1] + s * 0.3, p[2]], [rnd() * 1.4 - 0.7, rnd() * 1.6 - 0.8, side * 0.7], 8));
+    }
   }
-  // tulip: three cupped petals
-  const tul = [0.055, 0.41, 0.02];
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2;
-    toteParts.push(ell([0.012, 0.026, 0.009], 0xf3a5b8, [tul[0] + Math.cos(a) * 0.008, tul[1], tul[2] + Math.sin(a) * 0.008], [Math.sin(a) * 0.25, -a, -Math.cos(a) * 0.25]));
-  }
-  // lavender sprigs
-  for (const [x, z, top] of [[0.07, -0.015, 0.43], [0.115, -0.01, 0.39]]) {
-    for (let i = 0; i < 6; i++) toteParts.push(ell([0.0055, 0.008, 0.0055], i % 2 ? 0x9b86c4 : 0x8a74b5, [x + (x - 0.075) * i * 0.02, top + i * 0.011, z + (i % 2 ? 0.003 : -0.003)]));
-  }
-  // leaves
-  toteParts.push(ell([0.008, 0.03, 0.003], 0x6f9a5a, [0.04, 0.36, 0.03], [0, 0.3, 0.6]));
-  toteParts.push(ell([0.008, 0.028, 0.003], 0x5d8750, [0.125, 0.355, 0.01], [0, -0.3, -0.7]));
   yield;
   tote.add(makeMesh(toteParts, toteMat, owner));
   tote.visible = false;
@@ -146,6 +163,12 @@ export function* createHerSceneSteps(ctx) {
   const letterTex = makeLetterTexture();
   yield;
   const paperMat = new THREE.MeshStandardMaterial({ color: 0xfff8ec, map: letterTex, emissiveMap: letterTex, roughness: 0.9, side: THREE.DoubleSide });
+  // seen from behind, the writing is only a ghost through the paper
+  paperMat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <map_fragment>', '#include <map_fragment>\nif ( ! gl_FrontFacing ) diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.93, 0.86, 0.74 ), 0.66 );')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif ( ! gl_FrontFacing ) totalEmissiveRadiance = mix( totalEmissiveRadiance, emissive * vec3( 0.93, 0.86, 0.74 ), 0.66 );');
+  };
   const letter = new THREE.Group();
   letter.visible = false;
   const panels = [2, 1, 0].map((row) => {
@@ -191,6 +214,7 @@ export function* createHerSceneSteps(ctx) {
     her.pose.headRoll = Math.sin(idleT * 0.13) * 0.05;
     her.pose.sway = Math.sin(idleT * 0.4) * 0.015;
     her.pose.smile = 0;
+    her.pose.lids = 0.14;
   }
 
   function play() {
@@ -271,7 +295,9 @@ export function* createHerSceneSteps(ctx) {
     // notice: look at the bag, a little lean, a small lift of the shoulders
     if (st < 2.2) her.look.target = toteTop;
     else { letter.getWorldPosition(_letter); her.look.target = _letter; }
-    her.look.weight = smoother(segment(st, 0.35, 0.8));
+    // reading, she bends her head only halfway: the eyes do the rest, under lowered lids
+    her.look.weight = smoother(segment(st, 0.35, 0.8)) * (1 - 0.48 * smoother(segment(st, 2.6, 3.8)));
+    her.pose.lids = smoother(segment(st, 0.5, 1.0)) * 0.1 + smoother(segment(st, 2.6, 3.6)) * 0.27;
     her.pose.shrug = Math.sin(segment(st, 0.5, 1.2) * Math.PI) * 0.018 + smoother(segment(st, 5.6, 6.3)) * 0.016;
     her.pose.sway = sideSign * (smoother(segment(st, 0.5, 1.0)) - smoother(segment(st, 2.0, 2.6))) * 0.1
       + Math.sin(segment(st, 5.8, 7.5) * Math.PI * 2) * 0.03;
@@ -298,6 +324,7 @@ export function* createHerSceneSteps(ctx) {
     far.target.fromArray(sampleTrack([[0, farLap], [2.3, farLap], [2.85, holdF], [5.6, holdF], [6.4, lowerF]], st));
     // the letter follows the hands down at the end; unfolds top then bottom
     letter.position.y = 0.19 - smoother(segment(st, 5.6, 6.4)) * 0.06;
+    letter.position.z = 0.3 - smoother(segment(st, 5.6, 6.4)) * 0.045;
     letter.position.x = sideSign * 0.0;
     hingeTop.rotation.x = (Math.PI - 0.06) * (1 - easeInOutSine(segment(st, 3.0, 3.6)));
     hingeBot.rotation.x = -(Math.PI - 0.1) * (1 - easeInOutSine(segment(st, 3.5, 4.1)));
@@ -343,6 +370,8 @@ export function* createHerSceneSteps(ctx) {
     play,
     update(dt, palette, { cameraMine = true } = {}) {
       tintSoftMaterial(her.material, palette, { rim: 0.16, fill: 0.05, warm: 0.4, key: 0.62 });
+      // the page she reads throws a little of its light back up at her
+      her.material.userData.bounce.copy(PAPER_GLOW).multiplyScalar(0.1 * (palette?.streetLights ?? 0) * (letter.visible ? smoother(segment(t - G, 3.0, 4.2)) : 0));
       tintSoftMaterial(toteMat, palette, { rim: 0.12, fill: 0.05, warm: 0.3, key: 0.45 });
       if (palette) paperMat.emissive.copy(PAPER_GLOW).multiplyScalar(0.03 + 0.2 * (palette.streetLights ?? 0));
       if (!playing && !done) { idlePose(dt); her.update(dt); return; }
