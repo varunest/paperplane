@@ -999,7 +999,7 @@ function roofProps(b, t, cx, cz, roofY, wallTop, spec, F, P, C, r, wallRGB, trim
 
 function waterTank(P, x, z, roofY) {
   // a braced steel stand
-  P.color(shade(IRON, 0.8));
+  P.color(shade(IRON, 0.8)).surf(SURF.METAL);
   const L = 1.0, y1 = roofY + 1.62;
   const legs = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
   for (let k = 0; k < 4; k++) {
@@ -1009,6 +1009,7 @@ function waterTank(P, x, z, roofY) {
     P.beam([x + a * L, y1 - 0.1, z + c * L], [x + a2 * L, roofY + 0.25, z + c2 * L], 0.02);
   }
   for (const o of [-0.95, 0, 0.95]) P.box(x + o, z, 1, 0, 0.07, 1.25, y1, y1 + 0.13, null);
+  P.surf(0);
   // cedar staves, each its own weathering, drawn in by steel hoops; a leaky lower edge
   const n = 20, base = roofY + 1.75, H = 2.6;
   for (let i = 0; i < n; i++) {

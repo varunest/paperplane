@@ -28,6 +28,8 @@ import { FACADE_VARYINGS, FACADE_PARS, FACADE_SURFACE, FACADE_NORMAL, FACADE_SPE
 import { installSurface } from './shaders/surface.js';
 import { installWater } from './shaders/water.js';
 import { installPools } from './shaders/pools.js';
+import { leafAtlas } from './leafAtlas.js';
+import { LEAF_GLSL, FOLIAGE_SWAY, FOLIAGE_PARS, FOLIAGE_LIGHT, FOLIAGE_SKY } from './shaders/foliage.js';
 
 /** Breeze grid: N x N samples, SPACING m apart, centred on the view. */
 export const BREEZE_N = 7;
@@ -108,70 +110,6 @@ bool ppBad(vec3 v) {
 }
 `;
 
-/**
- * Foliage (aLeaf = (u, v, kind)). Kinds 1-5 are cards, each cut here into a
- * dense cluster of small leaves (or blossoms): 1 plane (palmate lobes),
- * 2 linden (broad heart), 3 spreading broadleaf (ovate), 4 cherry (five-petal
- * blossoms, a few green leaves), 5 poplar (small, round). Kinds 11-15: a solid
- * leafy shell (a crown's inside, a hedge) drawn with the same leaves, mapped
- * from world position, nothing cut. 9: solid foliage, foliage lighting only.
- * ppLeafAt returns (inside, per-leaf random, vein / centre shade, green leaf in blossom).
- */
-export const LEAF_GLSL = `
-vec4 ppLeafAt(vec2 g, float kind, float N, bool disc) {
-  // the four cells round this point (leaves reach under a cell from their centre)
-  vec2 cell = floor(g - 0.5);
-  vec4 res = vec4(0.0, 0.0, 1.0, 0.0);
-  float top = -1.0;
-  for (int j = 0; j <= 1; j++) {
-    for (int i = 0; i <= 1; i++) {
-      vec2 c = cell + vec2(float(i), float(j));
-      vec4 h = fract(sin(vec4(dot(c, vec2(127.1, 311.7)), dot(c, vec2(269.5, 183.3)),
-                              dot(c, vec2(419.2, 371.9)), dot(c, vec2(91.7, 57.3))) + kind * 3.1) * 43758.5453);
-      vec2 ctr = c + 0.5 + (h.xy - 0.5) * 0.5;
-      // a card: leaves only inside a ragged disc, a few small gaps for the sky
-      if (disc && (length(ctr / N - 0.5) > 0.47 - h.w * 0.1 || h.w < 0.03)) continue;
-      if (h.y <= top) continue;
-      vec2 d = g - ctr;
-      float ang = h.z * 6.2832;
-      float ca = cos(ang), sa = sin(ang);
-      vec2 q = vec2(ca * d.x + sa * d.y, -sa * d.x + ca * d.y) / (0.95 + 0.3 * h.x);
-      float inside = 0.0, vein = 1.0, green = 0.0;
-      if (kind < 1.5) {
-        // plane: a palmate leaf, five pointed lobes round a short stalk
-        float th = atan(q.x, q.y), r = length(q);
-        float lob = 0.3 + 0.24 * pow(abs(cos(th * 2.5)), 2.5);
-        inside = step(r, lob) * step(-0.3, q.y);
-        vein = 0.9 + 0.1 * smoothstep(0.0, 0.25, abs(sin(th * 2.5)));
-      } else if (kind > 3.5 && kind < 4.5 && h.x > 0.15) {
-        // a blossom: five round petals and a deeper centre
-        float th = atan(q.x, q.y), r = length(q);
-        inside = step(r, 0.32 * (0.62 + 0.38 * pow(abs(cos(th * 2.5)), 0.5)));
-        vein = mix(0.75, 1.05, smoothstep(0.04, 0.11, r));
-      } else {
-        // an ovate leaf along +y: broad heart (linden), ovate, small round (poplar)
-        float W = kind < 2.5 ? 0.36 : kind < 3.5 ? 0.25 : kind < 4.5 ? 0.2 : 0.34;
-        float t = q.y + 0.48;
-        float w = W * pow(max(sin(3.1416 * clamp(t, 0.0, 1.0)), 0.0), kind < 2.5 ? 0.55 : 0.8);
-        if (kind < 2.5) w *= 1.0 + 0.3 * pow(1.0 - clamp(t, 0.0, 1.0), 3.0);
-        inside = step(0.0, t) * step(t, 1.0) * step(abs(q.x), w);
-        vein = 0.9 + 0.1 * smoothstep(0.0, 0.035, abs(q.x));
-        green = (kind > 3.5 && kind < 4.5) ? 1.0 : 0.0;
-      }
-      if (inside > 0.5) { res = vec4(1.0, h.y, vein, green); top = h.y; }
-    }
-  }
-  return res;
-}
-// leaves across a card: cells per card by kind (cards are ~1 m: leaves ~10-15 cm)
-float ppLeafN(float kind) { return kind < 1.5 ? 7.0 : kind < 2.5 ? 8.0 : kind < 3.5 ? 8.0 : kind < 4.5 ? 9.0 : 10.0; }
-vec4 ppLeaf(vec3 L) {
-  float kind = floor(L.z + 0.5);
-  float N = ppLeafN(kind);
-  return ppLeafAt(L.xy * N, kind, N, true);
-}
-`;
-
 export function createMaterials() {
   const U = {
     uTime: { value: 0 },
@@ -184,6 +122,8 @@ export function createMaterials() {
     uFogDensity: { value: 0.0035 },
     uBreeze: { value: null },
     uBreezeO: { value: null },
+    uLeafTex: { value: leafAtlas() },      // foliage (shaders/foliage.js)
+    uFolNoise: { value: noiseTexture() },
   };
   const breeze = createBreezeField();
   U.uBreeze.value = breeze.vecs;
@@ -222,22 +162,27 @@ totalEmissiveRadiance += fEmit;`);
   props.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, {
       uLights: U.uLights, uTime: U.uTime, uBreeze: U.uBreeze, uBreezeO: U.uBreezeO, uSky: U.uSky, uSkyTop: U.uSkyTop,
+      uLeafTex: U.uLeafTex, uFolNoise: U.uFolNoise,
     });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 ${BREEZE_GLSL}
+${FOLIAGE_SWAY}
 attribute vec4 aEmit;
 attribute vec2 aSway;   // (amount, phase): tree crowns, awning valances
 attribute float aPart;  // pedestrians: 1 bag, 2 umbrella, 3/4 legs, 5 skin, 6 hair, 7 own colour, 8 legwear,
                         // 9 long hair, 10 skirt, 11 scarf, 12 coat, 13 bun (see the vertex code)
 attribute vec4 aPed;    // per instance: (variant, phase, stride rate, -)
-attribute vec3 aLeaf;   // foliage: card uv and leaf kind (see LEAF_GLSL)
-varying vec3 vLeaf;
+attribute vec3 aLeaf;   // foliage and bark: uv and kind (see shaders/foliage.js)
+varying vec4 vLeaf;     // aLeaf, and how hard the leaves tremble here
 varying vec3 vNW;
 varying vec4 vEmit;
 varying vec3 vPW;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-if (aSway.x > 0.0) {
+float ppFlut = 0.0;
+if (aLeaf.z > 0.5) {
+  ppFlut = ppFoliageSway(transformed, aSway, aLeaf, (modelMatrix * vec4(transformed, 1.0)).xyz);
+} else if (aSway.x > 0.0) {
   vec3 wp0 = (modelMatrix * vec4(transformed, 1.0)).xyz;
   vec4 br = ppBreeze(wp0.xz);
   float push = br.z * (0.55 + 0.9 * br.w);
@@ -295,7 +240,7 @@ if (aPart > 2.5) {
 #endif`)
       .replace('#include <fog_vertex>', `#include <fog_vertex>
 vEmit = aEmit;
-vLeaf = aLeaf;
+vLeaf = vec4(aLeaf, ppFlut);
 vNW = normalize((modelMatrix * vec4(objectNormal, 0.0)).xyz);
 vPW = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     sh.fragmentShader = sh.fragmentShader
@@ -304,61 +249,19 @@ uniform float uLights;
 uniform float uTime;
 uniform vec3 uSky;
 uniform vec3 uSkyTop;
-varying vec3 vLeaf;
+varying vec4 vLeaf;
 varying vec3 vNW;
 varying vec4 vEmit;
 varying vec3 vPW;
-${LEAF_GLSL}`)
+${LEAF_GLSL}
+${FOLIAGE_PARS}`)
+      .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${FOLIAGE_LIGHT}`)
+      .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>\n${FOLIAGE_SKY}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-float ppFol = step(0.5, vLeaf.z);
-float ppRnd = 0.5;
-float ppCut = step(0.5, vLeaf.z) * (step(vLeaf.z, 8.5) + step(10.5, vLeaf.z));
-if (vLeaf.z > 0.5 && vLeaf.z < 8.5) {
-  vec4 lf = ppLeaf(vLeaf);
-  if (lf.x < 0.5) discard;
-  // a card seen edge-on thins out (dithered by leaf) instead of showing a streak
-  vec3 fN = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
-  if (abs(dot(fN, normalize(vViewPosition))) < 0.06 + 0.28 * lf.y) discard;
-  ppRnd = lf.y;
-  vec3 c = lf.w > 0.5 ? vec3(0.13, 0.26, 0.07) : diffuseColor.rgb;
-  // gently dappled: each leaf its own value, a touch warmer or cooler, the odd early-autumn leaf
-  c *= (0.88 + 0.24 * lf.y) * lf.z;
-  c = mix(c, c * vec3(1.08, 1.05, 0.8), smoothstep(0.6, 1.0, lf.y) * 0.4);
-  if (lf.y > 0.994 && lf.w < 0.5 && floor(vLeaf.z + 0.5) != 4.0) c = vec3(0.55, 0.3, 0.06) * dot(c, vec3(1.2));
-  diffuseColor.rgb = c;
-} else if (vLeaf.z > 10.5) {
-  // a solid leafy shell: the same leaves mapped from the world position, dark between
-  float kind = floor(vLeaf.z + 0.5) - 10.0;
-  vec3 an = abs(vNW);
-  vec2 wp = an.x > an.y && an.x > an.z ? vPW.zy : (an.y > an.z ? vPW.xz : vPW.xy);
-  vec4 lf = ppLeafAt(wp * ppLeafN(kind) * 1.05, kind, 1.0, false);
-  ppRnd = lf.y;
-  diffuseColor.rgb *= lf.x > 0.5 ? (0.86 + 0.24 * lf.y) * lf.z : 0.64;
-}`)
+ppFoliageColor(diffuseColor.rgb, vLeaf, vPW, vNW, vViewPosition);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-if (ppFol > 0.5 && (vLeaf.z < 8.5 || vLeaf.z > 10.5)) {
-  // each leaf tilts its own way: light breaks up over the crown
-  vec3 jt = fract(vec3(ppRnd * 17.3, ppRnd * 31.7, ppRnd * 47.1)) - 0.5;
-  normal = normalize(normal + jt * 0.7);
-}`)
+ppFoliageNormal(normal, vViewPosition, faceDirection);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-if (ppFol > 0.5) {
-  // foliage: a palette sky fill (crowns never go black at dusk) and light
-  // through the leaves where the sun is behind them, strongest at the rim
-  vec3 Vv = normalize(vViewPosition);
-  float cut = ppCut; // cut leaves glow through; a solid shell only takes the fill
-  // the fill takes the sky's brightness more than its hue: leaves stay green at blue hour
-  vec3 skyF = mix(uSkyTop, uSky, 0.35);
-  skyF = mix(vec3(dot(skyF, vec3(0.3, 0.5, 0.2))), skyF, 0.35);
-  totalEmissiveRadiance += diffuseColor.rgb * skyF * (0.09 + 0.12 * cut);
-#if NUM_DIR_LIGHTS > 0
-  float back = pow(clamp(dot(-Vv, directionalLights[0].direction), 0.0, 1.0), 3.0);
-  float rim = 1.0 - abs(dot(normal, Vv));
-  vec3 sunC = directionalLights[0].color;
-  sunC = mix(vec3(dot(sunC, vec3(0.3, 0.5, 0.2))), sunC, 0.6);
-  totalEmissiveRadiance += diffuseColor.rgb * sunC * back * (0.25 + 0.75 * rim) * 0.4 * cut;
-#endif
-}
 if (vEmit.a < 1.5) {
   totalEmissiveRadiance += vEmit.rgb * mix(1.0, 0.12 + uLights * 2.6, vEmit.a) * sGlass;
 } else if (vEmit.a > 2.5) {
@@ -367,25 +270,30 @@ if (vEmit.a < 1.5) {
 }`);
     installSurface(sh, U); // what everything else is made of (ground, street furniture, roofs)
   };
-  props.customProgramCacheKey = () => 'pp-props-6';
+  props.customProgramCacheKey = () => 'pp-props-7';
   // shadows from foliage cards follow the cut leaves, not the cards: a depth
-  // material with the same cut, put on any props mesh that carries cards
+  // material with the same cut (and sway), put on any props mesh that carries cards
   const leafDepth = new MeshDepthMaterial();
   leafDepth.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { uTime: U.uTime, uBreeze: U.uBreeze, uBreezeO: U.uBreezeO, uLeafTex: U.uLeafTex });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
+${BREEZE_GLSL}
+${FOLIAGE_SWAY}
+attribute vec2 aSway;
 attribute vec3 aLeaf;
 varying vec3 vLeaf;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-vLeaf = aLeaf;`);
+vLeaf = aLeaf;
+if (aLeaf.z > 0.5) ppFoliageSway(transformed, aSway, aLeaf, (modelMatrix * vec4(transformed, 1.0)).xyz);`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec3 vLeaf;
 ${LEAF_GLSL}`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
-if (vLeaf.z > 0.5 && vLeaf.z < 8.5 && ppLeaf(vLeaf).x < 0.5) discard;`);
+if (vLeaf.z > 0.5 && vLeaf.z < 8.5 && ppLeaf(vLeaf).a < 0.5) discard;`);
   };
-  leafDepth.customProgramCacheKey = () => 'pp-leaf-depth-2';
+  leafDepth.customProgramCacheKey = () => 'pp-leaf-depth-3';
   props.onBeforeRender = (renderer, scene, camera, geometry, object) => {
     if (object.customDepthMaterial === undefined && geometry.attributes.aLeaf) object.customDepthMaterial = leafDepth;
   };
