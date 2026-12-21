@@ -492,14 +492,3 @@ export function boatGeometry() {
   G.color(lin(0xffdca8)).emit(shade(lin(0xffc27a), 1.6), 1); G.cyl(0, 1.35, 2.1, 0.052, 0.06, 0.21, 6); G.emit(null);
   return G.toGeometry();
 }
-
-/** Tram rails along line {x, z0, z1}: grooved steel, polished where the wheels run. */
-export function railGeometry(line) {
-  const G = new Geo({ emit: true });
-  const { x, z0, z1 } = line, zc = (z0 + z1) / 2, hz = Math.abs(z1 - z0) / 2;
-  for (const s of [-0.72, 0.72]) {
-    G.color(lin(0x2e2b29)); G.box(x + s, zc, 0, -1, hz, 0.06, 0.0, 0.034, ['-y']);
-    G.color(lin(0xa8a49c)); G.box(x + s - Math.sign(s) * -0.012, zc, 0, -1, hz, 0.024, 0.034, 0.042, ['-y']);
-  }
-  return G.toGeometry();
-}

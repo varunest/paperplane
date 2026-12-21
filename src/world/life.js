@@ -21,7 +21,7 @@ import { pathFrame, pathPoint, projectToPath } from '../core/path.js';
 import * as Districts from './districts.js';
 import * as Grid from './grid.js';
 import {
-  carGeometry, tramGeometry, pedGeometry, cyclistGeometry, gullGeometry, pigeonGeometry, boatGeometry, railGeometry, lookCode,
+  carGeometry, tramGeometry, pedGeometry, cyclistGeometry, gullGeometry, pigeonGeometry, boatGeometry, lookCode,
 } from './lifeGeo.js';
 import { WHEELS } from './shaders/vehicles.js';
 import { TRAM_LINE, generateTile } from './tiles.js';

@@ -24,7 +24,6 @@ import {
 } from 'three';
 import { breezeAt } from '../core/breeze.js';
 import { noiseTexture } from '../core/noiseTex.js';
-<<<<<<< HEAD
 import { CLOTH_PARS, CLOTH_SURFACE, CLOTH_LIGHT } from './shaders/cloth.js';
 import { FACADE_VARYINGS, FACADE_PARS, FACADE_SURFACE, FACADE_NORMAL, FACADE_SPECULAR, FACADE_LIGHT } from './shaders/facade.js';
 import { installSurface } from './shaders/surface.js';
@@ -34,9 +33,7 @@ import { leafAtlas } from './leafAtlas.js';
 import { LEAF_GLSL, FOLIAGE_SWAY, FOLIAGE_PARS, FOLIAGE_LIGHT, FOLIAGE_SKY } from './shaders/foliage.js';
 import { PEOPLE_GLSL, BIRD_VERT_PARS, BIRD_VERT, peopleDepthMaterial } from './shaders/people.js';
 import { vehicleMaterial, vehicleDepthMaterial, decalMaterial } from './shaders/vehicles.js';
-=======
 import { translucency, PETAL_VERTEX, SMOKE_FRAGMENT } from './shaders/wind.js';
->>>>>>> wt/wind
 
 /** Breeze grid: N x N samples, SPACING m apart, centred on the view. */
 export const BREEZE_N = 7;
@@ -446,18 +443,10 @@ varying vec2 vSUv;`)
         props.color.copy(tint);
         cloth.color.copy(tint);
         petals.color.setHex(0xf6c6d0).lerp(tmp.setHex(0xfff2e6), 0.3).multiply(tint);
-<<<<<<< HEAD
-        petals.emissive.copy(petals.color).multiplyScalar(0.45);
-        // pale warm wisps by day, cooler and fainter at blue hour
-        smoke.color.setHex(0xefe4d6).multiply(tint);
-        smoke.opacity = 0.5 - 0.2 * (palette.windowGlow ?? 0);
-=======
-        birds.color.setHex(0x3a3440).lerp(tmp.copy(tint).multiplyScalar(0.25), 0.4);
         // smoke is lit by the sky around it: warm grey by day, slate at blue hour (the
         // sun shining through it is added in the shader)
         smoke.color.copy(palette.hemiSky).lerp(palette.skyHorizon, 0.45).multiplyScalar(0.62 - 0.36 * (palette.windowGlow ?? 0));
         smoke.opacity = 0.95 - 0.3 * (palette.windowGlow ?? 0);
->>>>>>> wt/wind
       }
       if (palette.skyHorizon && palette.fogColor) {
         water.color.copy(palette.skyTop).lerp(tmp.setHex(0x1c443e), 0.9); // the body of the water: green, dark
