@@ -64,6 +64,25 @@ describe('createLife', () => {
     for (const v of peds) expect(offStreet(v, Grid.HS)).toBe(false); // on a sidewalk
   });
 
+  it('traffic keeps right, clear of the parked cars, and every parked car stands at a kerb', () => {
+    const { cars, parked } = life.debug();
+    const standing = parked.filter((c) => c.placed);
+    expect(standing.length).toBeGreaterThan(20);
+    for (const c of standing) {
+      const dx = Math.abs(c.x - Math.round(c.x / Grid.PX) * Grid.PX), dz = Math.abs(c.z - Grid.xStreetZ(Math.round((Grid.Z0 - c.z) / Grid.PZ)));
+      const lat = Math.min(Math.abs(dx - 6.4), Math.abs(dz - 6.4));
+      expect(lat).toBeLessThan(0.2);
+      expect(Math.max(dx, dz)).toBeGreaterThan(Grid.HS + 4); // never in a crossing or on its zebra
+    }
+    for (const c of cars) {
+      if (!c.placed || c.turn >= 0) continue;
+      const fx = -Math.sin(c.yaw), fz = -Math.cos(c.yaw);
+      const off = c.line.axis === 'z' ? c.x - c.line.c : c.z - c.line.c;
+      expect(Math.sign(off)).toBe(Math.sign(c.line.axis === 'z' ? -fz : fx)); // to the right of travel
+      for (const p of standing) expect(Math.hypot(p.x - c.x, p.z - c.z)).toBeGreaterThan(2);
+    }
+  });
+
   it('chimney anchors in the built meshes get smoke; perches get pigeons that scatter when the plane comes close', () => {
     const c = focus.clone().add(new Vector3(60, 0, -40));
     const roof = 22;
