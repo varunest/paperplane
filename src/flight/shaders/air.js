@@ -253,8 +253,8 @@ void main() {
   float depth = -mv.z;
   if (depth < 5.0 || depth > 240.0 || A.life < 0.01) return;
   bool column = A.kind > 1.5;
-  float lb = A.r * (column ? 0.26 + 0.14 * aRnd.z : 0.2 + 0.18 * aRnd.z);
-  float la = lb * (column ? 2.6 : 4.2);
+  float lb = A.r * (column ? 0.36 + 0.2 * aRnd.z : 0.2 + 0.18 * aRnd.z);
+  float la = lb * (column ? 2.1 : 4.2);
   // the camera flies through: a puff opens out and is gone long before it reaches the lens
   float a = A.life * mix(0.35, 1.0, smoothstep(20.0, 55.0, depth)) * smoothstep(5.0, 24.0, depth - la * 0.5) * airClear(A.p) * (1.0 - smoothstep(190.0, 240.0, depth));
   a *= smoothstep(0.5, 1.0 + lb, A.p.y);            // never cut by the road
@@ -269,7 +269,7 @@ void main() {
   vCol = uSunCol * (0.28 + 0.24 * airPhase(dir)) * mix(0.3, 1.0, sun) + uSkyCol * 0.8;
   if (A.kind > 2.5) vCol = uSkyCol;
   vCol = airCap(vCol, 1.25);
-  vA = min(a * mix(0.6, 1.0, sun), 0.85);
+  vA = min(a * mix(0.6, 1.0, sun), 0.42); // always see-through: haze, never smoke
   vEnd = endOn;
   // its own patch of the noise, slowly evolving
   vN = vec4(aRnd.xy * 7.0 + uTime * vec2(0.004, 0.011), aRnd.zw * 5.0 - uTime * vec2(0.013, 0.006));
@@ -286,8 +286,9 @@ void main() {
   vec2 q = vQ * vec2(mix(0.2, 0.07, vEnd), 0.085);   // drawn out along the flow
   float big = texture2D(uNoise, q * 0.8 + vN.xy).r;
   float fine = texture2D(uNoise, q.yx * 2.1 + vN.zw + big * 0.18).r;
-  float d = body * body * smoothstep(0.22, 0.95, big * 0.62 + fine * 0.46);
+  float d = body * body * body * smoothstep(0.1, 1.05, big * 0.62 + fine * 0.46);
   float a = d * vA;
   if (a < 0.002) discard;
-  gl_FragColor = vec4(vCol * a, a);
+  // mostly light added to the scene, little cover: lit haze, not a smudge on the lens
+  gl_FragColor = vec4(vCol * a * 0.8, a * 0.35);
 }`;

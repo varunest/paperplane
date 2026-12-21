@@ -255,10 +255,10 @@ function* plazaGround(P, rect, lod, rnd) {
   const bench = at(HER_DISTANCE, HER.benchLateral);
   // grout under the flags
   P.emit(null);
-  P.surf(SURF.FLAGS).color(shade(STONE, 0.42));
+  P.surf(SURF.FLAGS).color(shade(STONE, 0.62));
   flat(P, r, 0.025);
   if (lod !== 0) { P.color(STONE); flat(P, r, 0.04); P.surf(0); return; }
-  const g = 0.022;
+  const g = 0.009;
   let cols = 0;
   for (let x = Math.floor(r.x0); x < r.x1; ) {
     const fx = Math.min(r.x1, x + (Math.abs(x - bench.x) < 26 ? 1 : 2));
@@ -268,11 +268,11 @@ function* plazaGround(P, rect, lod, rnd) {
       const x0 = Math.max(r.x0, x), z0 = Math.max(r.z0, z);
       const cx = (x0 + fx) / 2, cz = (z0 + fz) / 2;
       const d = Math.hypot(cx - bench.x, cz - bench.z);
-      let c = shade(STONE, 1, 0.16, rnd);
+      let c = shade(STONE, 1, 0.08, rnd);
       const pk = rnd();
-      if (pk < 0.16) c = mixRGB(c, lin(0xb08a68), 0.55);
-      else if (pk < 0.3) c = mixRGB(c, lin(0x76808e), 0.5);
-      else if (pk < 0.36) c = shade(c, 0.78);
+      if (pk < 0.16) c = mixRGB(c, lin(0xb08a68), 0.2);
+      else if (pk < 0.3) c = mixRGB(c, lin(0x76808e), 0.18);
+      else if (pk < 0.36) c = shade(c, 0.88);
       const ring = Math.floor(d / 2.2) % 2 === 0 ? 1.04 : 0.88;
       c = shade(c, d < 22 ? ring : 0.95 + 0.07 * ((Math.floor(x) + Math.floor(z)) % 2 === 0 ? 1 : 0));
       const k = plazaLight(cx, cz);

@@ -60,9 +60,9 @@ void main() {
   vec2 uv2 = uv + w.yx * 0.012;
   float b2 = puff(uv2, 61.0, 8.0) * 0.5 + puff(uv2, 113.0, 9.0) * 0.3 + puff(uv2, 211.0, 10.0) * 0.2;
   float wisp = gfbm(uv2, vec2(38.0), 12.0, 5);
-  float soft = clamp(big * 0.62 + b1 * 0.5, 0.0, 1.0);
+  float soft = clamp(big * 0.8 + b1 * 0.34, 0.0, 1.0);
   // fine billows and torn wisps eat the edges, not the hearts
-  float r = clamp(soft - (1.0 - b2) * 0.1 + wisp * 0.1, 0.0, 1.0);
+  float r = clamp(soft - (1.0 - b2) * 0.09 + wisp * 0.13, 0.0, 1.0);
 
   // cirrus: fibres combed along x, curling, in loose bundles
   vec2 cu = vUv + vec2(0.0, 0.05 * gnoise(vUv * 3.0, vec2(3.0), 61.0) + 0.012 * gnoise(vUv * vec2(9.0, 7.0), vec2(9.0, 7.0), 62.0));
@@ -132,7 +132,7 @@ vec4 atmoClouds(vec3 d, vec3 hazeCol, float cosSun) {
     vec2 p = p0 + d.xz * stepT * (float(i) + 0.5);
     float n = cloudThick(p, lod, cover);
     // soft bases; tops rise with the thickness of the cloud under them
-    float den = clamp(n - z * 0.75, 0.0, 1.0) * 3.4;
+    float den = clamp(n - z * 0.75, 0.0, 1.0) * 2.1;
     float a = 1.0 - exp(-den * sig);
     float w = a * tr;
     hit += p * w; hitZ += z * w; hitW += w;

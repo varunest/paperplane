@@ -463,7 +463,7 @@ export function createWindVisuals(scene) {
         U.uSkyCol.value.copy(palette.windRibbon).lerp(palette.skyHorizon ?? white, 0.45).multiplyScalar(0.3 + 0.6 * dusk);
         U.uLampCol.value.copy(palette.herGlow ?? palette.sunColor).multiplyScalar(1.6 * (palette.streetLights ?? 0));
         // as the city darkens a little mist goes a long way, and rising air must not look like smoke
-        U.uMist.value.set(0.21 - 0.08 * dusk, 0.84 - 0.66 * dusk);
+        U.uMist.value.set(0.16 - 0.07 * dusk, 0.27 - 0.18 * dusk);
       }
     },
 
