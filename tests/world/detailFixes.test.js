@@ -97,9 +97,16 @@ describe('street life keeps to streets that exist', () => {
     life.dispose();
   });
 
-  it('pedestrians cast no shadows (the depth pass cannot hide their per-instance parts)', () => {
+  it('pedestrians cast shadows only through a depth pass that poses them and hides the parts they do not carry', () => {
     const life = createLife(new Group(), createMaterials());
-    expect(life.meshes.find((m) => m.name === 'pedestrians').castShadow).toBe(false);
+    const peds = life.meshes.find((m) => m.name === 'pedestrians');
+    if (peds.castShadow) {
+      const sh = { uniforms: {}, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '' };
+      peds.customDepthMaterial.onBeforeCompile(sh);
+      expect(sh.vertexShader).toMatch(/ppShown\(\)/);
+      expect(sh.vertexShader).toMatch(/ppPerson\(transformed/);
+      expect(sh.uniforms.uTime).toBeTruthy();
+    }
     life.dispose();
   });
 

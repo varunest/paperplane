@@ -10,7 +10,8 @@
 //  cloth   – laundry and curtains, swaying in the breeze.
 //  water   – river, pond and fountains (shaders/water.js).
 //  pools   – light under street lamps, strings and shop windows at night (shaders/pools.js).
-//  birds   – instanced silhouettes with flapping wings.
+//  birds   – instanced gulls, swallows and pigeons: a jointed wing beat (shaders/people.js).
+//  vehicles, decals – cars and the tram; the shadows and light they lay on the road (shaders/vehicles.js).
 //  petals  – drifting blossom petals.
 //  smoke   – soft camera-facing chimney wisps (instanced, faded per instance).
 //
@@ -30,6 +31,8 @@ import { installWater } from './shaders/water.js';
 import { installPools } from './shaders/pools.js';
 import { leafAtlas } from './leafAtlas.js';
 import { LEAF_GLSL, FOLIAGE_SWAY, FOLIAGE_PARS, FOLIAGE_LIGHT, FOLIAGE_SKY } from './shaders/foliage.js';
+import { PEOPLE_GLSL, BIRD_VERT_PARS, BIRD_VERT, peopleDepthMaterial } from './shaders/people.js';
+import { vehicleMaterial, vehicleDepthMaterial, decalMaterial } from './shaders/vehicles.js';
 
 /** Breeze grid: N x N samples, SPACING m apart, centred on the view. */
 export const BREEZE_N = 7;
@@ -170,14 +173,17 @@ ${BREEZE_GLSL}
 ${FOLIAGE_SWAY}
 attribute vec4 aEmit;
 attribute vec2 aSway;   // (amount, phase): tree crowns, awning valances
-attribute float aPart;  // pedestrians: 1 bag, 2 umbrella, 3/4 legs, 5 skin, 6 hair, 7 own colour, 8 legwear,
-                        // 9 long hair, 10 skirt, 11 scarf, 12 coat, 13 bun (see the vertex code)
-attribute vec4 aPed;    // per instance: (variant, phase, stride rate, -)
+attribute float aPart;  // people: which part of the figure this is (see shaders/people.js)
+attribute vec4 aPed;    // per person: (variant, phase, speed, look)
 attribute vec3 aLeaf;   // foliage and bark: uv and kind (see shaders/foliage.js)
+${PEOPLE_GLSL}
 varying vec4 vLeaf;     // aLeaf, and how hard the leaves tremble here
 varying vec3 vNW;
 varying vec4 vEmit;
 varying vec3 vPW;`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+vec3 ppPersonP = position;
+if (aPed.w > 511.5) ppPerson(ppPersonP, objectNormal, uTime); // pose a walker or a rider`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 float ppFlut = 0.0;
 if (aLeaf.z > 0.5) {
@@ -191,32 +197,7 @@ if (aLeaf.z > 0.5) {
   transformed.xz += br.xy * aSway.x * (push * 0.75 + fl * 0.3 * push);
   transformed.y -= aSway.x * push * 0.08;
 }
-if (aPart > 0.5) {
-  // aPed.w: the walker's look, packed: skin (2 bits), hair colour (2), legwear (2), style (2), scarf (1)
-  float style = mod(floor(aPed.w / 64.0), 4.0);
-  bool show = true;
-  if (aPart > 2.5 && aPart < 4.5) {
-    // legs swing about the hip
-    float sgn = aPart < 3.5 ? 1.0 : -1.0;
-    float a = sin(uTime * aPed.z + aPed.y) * sgn * 0.42 * step(0.01, aPed.z);
-    float yy = transformed.y - 0.82;
-    transformed.z += yy * sin(a);
-    transformed.y = 0.82 + yy * cos(a);
-  } else if (aPart < 2.5) {
-    show = abs(aPart - aPed.x) < 0.1;                        // a bag or an umbrella: this one carries it?
-  } else if (aPart > 8.5 && aPart < 9.5) {
-    show = style > 0.5 && style < 2.5;                        // long hair
-  } else if (aPart > 9.5 && aPart < 10.5) {
-    show = style > 1.5 && style < 2.5;                        // a skirt
-  } else if (aPart > 10.5 && aPart < 11.5) {
-    show = mod(floor(aPed.w / 256.0), 2.0) > 0.5;             // a scarf
-  } else if (aPart > 11.5 && aPart < 12.5) {
-    show = style > 2.5;                                       // a long coat
-  } else if (aPart > 12.5 && aPart < 13.5) {
-    show = style > 2.5;                                       // a bun
-  }
-  if (!show) transformed *= 0.0;
-}`)
+if (aPed.w > 511.5) transformed = ppPersonP;`)
       .replace('#include <color_vertex>', `#include <color_vertex>
 #ifdef USE_INSTANCING_COLOR
 if (aPart > 2.5) {
@@ -224,15 +205,16 @@ if (aPart > 2.5) {
   // take their own tones from aPed.w, so a red jumper never tints a face
   float c = aPed.w;
   float sk = mod(c, 4.0), hc = mod(floor(c / 4.0), 4.0), lg = mod(floor(c / 16.0), 4.0);
-  vec3 SKIN[4] = vec3[4](vec3(0.9, 0.66, 0.53), vec3(0.72, 0.49, 0.36), vec3(0.5, 0.32, 0.22), vec3(0.28, 0.17, 0.11));
-  vec3 HAIR[4] = vec3[4](vec3(0.11, 0.06, 0.035), vec3(0.03, 0.028, 0.03), vec3(0.62, 0.46, 0.22), vec3(0.5, 0.48, 0.46));
-  vec3 LEGS[4] = vec3[4](vec3(0.08, 0.13, 0.27), vec3(0.06, 0.06, 0.07), vec3(0.2, 0.17, 0.12), vec3(0.05, 0.06, 0.13));
-  vec3 ACC[4] = vec3[4](vec3(0.62, 0.1, 0.08), vec3(0.75, 0.52, 0.1), vec3(0.08, 0.3, 0.24), vec3(0.85, 0.8, 0.7));
+  float st = mod(floor(c / 64.0), 4.0);
+  vec3 SKIN[4] = vec3[4](vec3(0.60, 0.40, 0.30), vec3(0.46, 0.29, 0.20), vec3(0.27, 0.155, 0.10), vec3(0.15, 0.085, 0.058));
+  vec3 HAIR[4] = vec3[4](vec3(0.055, 0.032, 0.02), vec3(0.014, 0.013, 0.014), vec3(0.27, 0.185, 0.095), vec3(0.3, 0.29, 0.28));
+  vec3 LEGS[4] = vec3[4](vec3(0.05, 0.075, 0.13), vec3(0.028, 0.028, 0.031), vec3(0.19, 0.155, 0.11), vec3(0.075, 0.08, 0.09));
+  vec3 ACC[4] = vec3[4](vec3(0.22, 0.05, 0.045), vec3(0.34, 0.24, 0.1), vec3(0.06, 0.1, 0.09), vec3(0.46, 0.42, 0.36));
   vec3 tone = vec3(-1.0);
-  if (aPart < 4.5 || (aPart > 7.5 && aPart < 8.5)) tone = LEGS[int(lg)];
+  if (aPart < 4.5 || (aPart > 7.5 && aPart < 8.5)) tone = st > 1.5 && st < 2.5 ? vec3(0.03, 0.028, 0.03) : LEGS[int(lg)];
   else if (aPart > 9.5 && aPart < 10.5) tone = ACC[int(mod(hc + lg + 1.0, 4.0))] * 0.75;
-  else if (aPart < 5.5) tone = SKIN[int(sk)];
-  else if (aPart < 6.5 || (aPart > 8.5 && aPart < 9.5) || aPart > 12.5) tone = HAIR[int(hc)];
+  else if (aPart < 5.5 || aPart > 15.5) tone = SKIN[int(sk)];
+  else if (aPart < 6.5 || (aPart > 8.5 && aPart < 9.5) || (aPart > 12.5 && aPart < 13.5)) tone = HAIR[int(hc)];
   else if (aPart < 7.5) tone = vec3(1.0);
   else if (aPart > 10.5 && aPart < 11.5) tone = ACC[int(mod(hc + sk, 4.0))];
   if (tone.x >= 0.0) vColor.xyz = color.xyz * tone;
@@ -346,29 +328,35 @@ vClothP = position;
   pools.customProgramCacheKey = () => 'pp-pools-3';
 
   // ----------------------------------------------------------------- birds
-  const birds = new MeshStandardMaterial({ color: 0x3a3440, roughness: 1, side: DoubleSide });
+  const birds = new MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.82, side: DoubleSide });
   birds.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = U.uTime;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
-uniform float uTime;
-attribute float aPhase;
-attribute float aRest; // pigeons: 1 = perched (wings folded, still), 0 = flying`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
+${BIRD_VERT_PARS}`)
+      .replace('#include <beginnormal_vertex>', `${BIRD_VERT}
+vec3 objectNormal = ppBirdN;`)
+      .replace('#include <begin_vertex>', 'vec3 transformed = ppBirdP;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying float vSheen;
+varying float vWingT;`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 {
-  float w = abs(position.x);
-  float flap = sin(uTime * (5.5 + fract(aPhase * 3.1) * 2.0 ) + aPhase * 6.283);
-  float glide = smoothstep(-0.2, 0.6, sin(uTime * 0.37 + aPhase * 11.0));
-  transformed.y += w * flap * mix(0.75, 0.12, glide) * (1.0 - aRest);
-  // folded wings when perched: pull the tips in along the body
-  float fold = aRest * smoothstep(0.08, 0.2, w);
-  transformed.x = mix(transformed.x, sign(transformed.x) * 0.08, fold * 0.85);
-  transformed.y += fold * 0.06;
-  // a perched pigeon bobs its head now and then
-  transformed.z -= aRest * step(transformed.z, -0.14) * 0.04 * max(0.0, sin(uTime * 2.3 + aPhase * 17.0));
+  // a pigeon's neck: green to violet as it turns; flight feathers let the low sun through
+  float fc = abs(dot(normal, normalize(vViewPosition)));
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.10, 0.045, 0.12), vec3(0.03, 0.13, 0.085), smoothstep(0.35, 0.8, fc)), vSheen * 0.75);
+#if NUM_DIR_LIGHTS > 0
+  float bk = pow(clamp(dot(-normalize(vViewPosition), directionalLights[0].direction), 0.0, 1.0), 4.0);
+  totalEmissiveRadiance += diffuseColor.rgb * directionalLights[0].color * bk * 0.10 * smoothstep(0.1, 0.5, vWingT);
+#endif
 }`);
   };
-  birds.customProgramCacheKey = () => 'pp-birds-2';
+  birds.customProgramCacheKey = () => 'pp-birds-3';
+
+  // --------------------------------------------- vehicles and what they lay on the road
+  const vehicles = vehicleMaterial(U), vehicleDepth = vehicleDepthMaterial(), peopleDepth = peopleDepthMaterial(U);
+  const decals = decalMaterial(U);
 
   // ---------------------------------------------------------------- petals
   const petals = new MeshStandardMaterial({ color: 0xf6c6d0, roughness: 0.8, side: DoubleSide, emissive: 0x000000 });
@@ -406,11 +394,11 @@ vec4 diffuseColor = vec4(diffuse, opacity * soft * soft * vFade);`);
   };
   smoke.customProgramCacheKey = () => 'pp-smoke-1';
 
-  const all = [facade, props, cloth, water, pools, birds, petals, smoke];
+  const all = [facade, props, cloth, water, pools, birds, petals, smoke, vehicles, vehicleDepth, peopleDepth, decals];
 
   const tmp = new Color();
   return {
-    facade, props, cloth, water, pools, birds, petals, smoke, uniforms: U, breeze,
+    facade, props, cloth, water, pools, birds, petals, smoke, vehicles, vehicleDepth, peopleDepth, decals, uniforms: U, breeze,
     /** Re-centre the breeze samples on the view (life.js calls this every frame). */
     updateBreeze(x, z, time) { breeze.update(x, z, time); },
     update(palette, time) {
@@ -429,7 +417,6 @@ vec4 diffuseColor = vec4(diffuse, opacity * soft * soft * vFade);`);
         cloth.color.copy(tint);
         petals.color.setHex(0xf6c6d0).lerp(tmp.setHex(0xfff2e6), 0.3).multiply(tint);
         petals.emissive.copy(petals.color).multiplyScalar(0.45);
-        birds.color.setHex(0x3a3440).lerp(tmp.copy(tint).multiplyScalar(0.25), 0.4);
         // pale warm wisps by day, cooler and fainter at blue hour
         smoke.color.setHex(0xefe4d6).multiply(tint);
         smoke.opacity = 0.5 - 0.2 * (palette.windowGlow ?? 0);
