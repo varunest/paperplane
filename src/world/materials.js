@@ -1,9 +1,9 @@
 // Shared world materials. All are three's standard (lit, fogged) materials,
 // extended with onBeforeCompile, so the atmosphere's lights and fog apply.
 //
-//  facade  – walls with a procedural window shader: per-window curtains,
-//            a parallax interior (room box), lit/unlit by palette.windowGlow,
-//            warm emissive for bloom, sky reflections in the glass.
+//  facade  – walls, recessed windows with rooms behind them (lit by
+//            palette.windowGlow), curtain-wall towers and flat roofs
+//            (shaders/facade.js).
 //  props   – vertex-coloured trims, roofs, trees, ground, street furniture,
 //            with a per-vertex emissive (bulbs scale with palette.streetLights).
 //  cloth   – laundry and curtains, swaying in the breeze.
@@ -20,8 +20,10 @@ import {
   MeshStandardMaterial, MeshBasicMaterial, MeshDepthMaterial, Color, DoubleSide, AdditiveBlending,
   Vector3, Vector4,
 } from 'three';
-import { WIN_Y0 } from './landmarks.js';
 import { breezeAt } from '../core/breeze.js';
+import { noiseTexture } from '../core/noiseTex.js';
+import { CLOTH_PARS, CLOTH_SURFACE, CLOTH_LIGHT } from './shaders/cloth.js';
+import { FACADE_VARYINGS, FACADE_PARS, FACADE_SURFACE, FACADE_NORMAL, FACADE_SPECULAR, FACADE_LIGHT } from './shaders/facade.js';
 
 /** Breeze grid: N x N samples, SPACING m apart, centred on the view. */
 export const BREEZE_N = 7;
@@ -187,240 +189,29 @@ export function createMaterials() {
   // ---------------------------------------------------------------- facade
   const facade = new MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 });
   facade.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uTime: U.uTime, uGlow: U.uGlow, uRun: U.uRun, uSky: U.uSky, uSkyTop: U.uSkyTop });
+    Object.assign(sh.uniforms, { uTime: U.uTime, uGlow: U.uGlow, uRun: U.uRun, uNoise: { value: noiseTexture() } });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 attribute vec4 aFacade;
 attribute vec4 aWin;
-varying vec4 vFacade;
-varying vec4 vWin;
-varying vec3 vWPos;
-varying vec3 vWNrm;`)
+${FACADE_VARYINGS}`)
       .replace('#include <fog_vertex>', `#include <fog_vertex>
 vFacade = aFacade;
 vWin = aWin;
 vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
 vWNrm = normalize(mat3(modelMatrix) * objectNormal);`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>
-uniform float uTime;
-uniform float uGlow;
-uniform float uRun;
-uniform vec3 uSky;
-uniform vec3 uSkyTop;
-varying vec4 vFacade;
-varying vec4 vWin;
-varying vec3 vWPos;
-varying vec3 vWNrm;
-${HASH}
-const vec3 CURTAINS[6] = vec3[6](
-  vec3(0.93, 0.80, 0.62), vec3(0.85, 0.42, 0.32), vec3(0.95, 0.90, 0.80),
-  vec3(0.42, 0.55, 0.48), vec3(0.78, 0.55, 0.62), vec3(0.55, 0.58, 0.78));
-float fWin = 0.0;
-vec3 fEmit = vec3(0.0);
-`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-{
-  vec2 uv = vFacade.xy;
-  float bay = vFacade.z, fh = vFacade.w;
-  float seed = vWin.x, winW = vWin.y, winH = vWin.z, style = vWin.w;
-  vec2 cell = floor(uv);
-  vec2 f = fract(uv);
-  float h1 = ppHash(cell + seed * 0.0173);
-  float h2 = ppHash(cell.yx * 1.31 + seed * 0.0291 + 7.1);
-  float h3 = ppHash(cell * 0.71 + seed * 0.0517 + 13.7);
-  float hb = ppHash(vec2(seed * 0.013, 3.3));          // per building
-  // style carries extra bits in its fraction: 0.1 * material + 0.05 * shopfront
-  float kBits = floor((style - floor(style)) * 20.0 + 0.5);
-  float matId = floor(kBits * 0.5 + 0.01);           // 0 stucco, 1 brick, 2 stone, 3 glass
-  bool shopBit = mod(kBits, 2.0) > 0.5;
-  bool shop = (style > 2.5 || shopBit) && cell.y < 1.0;
-  bool glass = style > 1.5 && style < 2.5;
-  bool shutter = (style > 0.5 && style < 1.5) || (style < 0.5 && matId < 0.5 && hb > 0.62);
-
-  float wx0 = 0.5 - winW * 0.5, wx1 = 0.5 + winW * 0.5;
-  float wy0 = ${WIN_Y0.toFixed(3)}, wy1 = ${WIN_Y0.toFixed(3)} + winH;
-  if (shop) { wx0 = 0.07; wx1 = 0.93; wy0 = 0.06; wy1 = 0.80; }
-  if (cell.y < 0.0) { wx0 = 2.0; wx1 = 2.0; }   // below the base: plinth
-  vec2 fw = max(fwidth(uv), vec2(1e-4));
-  float mx = smoothstep(wx0 - fw.x, wx0 + fw.x, f.x) * (1.0 - smoothstep(wx1 - fw.x, wx1 + fw.x, f.x));
-  float my = smoothstep(wy0 - fw.y, wy0 + fw.y, f.y) * (1.0 - smoothstep(wy1 - fw.y, wy1 + fw.y, f.y));
-  float win = mx * my;
-
-  vec3 wall = diffuseColor.rgb;
-  // painterly wall: soft vertical weathering, a touch darker near the street
-  float grime = 0.86 + 0.14 * smoothstep(0.0, 2.5, vWPos.y) - 0.05 * ppHash(vec2(cell.x, 0.0) + seed);
-  wall *= grime;
-  // wall material, in metres along the wall; detail fades out before it can alias
-  if (!glass) {
-    vec2 wm = vec2(uv.x * bay, vWPos.y);
-    float px = max(fwidth(wm.x), fwidth(wm.y));
-    if (matId > 0.5 && matId < 1.5) {
-      // brick: running bond, per-brick tone, pale mortar
-      float k = 1.0 - smoothstep(0.012, 0.035, px);
-      float row = floor(wm.y / 0.077);
-      float bxp = wm.x / 0.23 + 0.5 * mod(row, 2.0);
-      float bid = ppHash(vec2(floor(bxp), row) + seed * 0.37);
-      vec2 bf = vec2(fract(bxp), fract(wm.y / 0.077));
-      float mortar = max(1.0 - smoothstep(0.0, 0.12, bf.y), 1.0 - smoothstep(0.0, 0.05, bf.x));
-      vec3 bc = wall * (0.82 + 0.3 * bid) * mix(vec3(1.0), vec3(1.06, 0.95, 0.9), step(0.8, bid));
-      wall = mix(wall * 0.97, bc, k);
-      wall = mix(wall, mix(wall, vec3(0.86, 0.82, 0.75), 0.55), mortar * k * 0.8);
-      wall *= 0.97 + 0.06 * ppNoise(wm * vec2(0.6, 0.9) + seed);
-    } else if (matId > 1.5 && matId < 2.5) {
-      // dressed stone: ashlar courses, rusticated on the ground floor
-      float k = 1.0 - smoothstep(0.03, 0.09, px);
-      float ch = cell.y < 1.0 ? 0.5 : 0.42;
-      float row = floor(wm.y / ch);
-      float sxp = wm.x / 0.95 + 0.5 * mod(row, 2.0);
-      float sid = ppHash(vec2(floor(sxp), row) + seed * 0.53);
-      vec2 sf = vec2(fract(sxp), fract(wm.y / ch));
-      float jw = cell.y < 1.0 ? 0.09 : 0.035;
-      float joint = max(1.0 - smoothstep(0.0, jw, sf.y), 1.0 - smoothstep(0.0, jw * 0.45, sf.x));
-      wall = mix(wall, wall * (0.9 + 0.18 * sid), k);
-      wall = mix(wall, wall * 0.68, joint * k);
-      wall *= 0.95 + 0.08 * ppNoise(wm * 1.7 + seed);
-    } else {
-      // stucco: soft patchy plaster, rain streaks under the sills
-      float n = ppNoise(wm * 0.55 + seed) * 0.6 + ppNoise(wm * 2.1 + seed * 1.3) * 0.4;
-      wall *= 0.93 + 0.12 * n;
-      float under = step(wx0, f.x) * step(f.x, wx1) * (1.0 - smoothstep(0.0, wy0, f.y));
-      float streak = 0.5 + 0.5 * sin(f.x * 37.0 + h1 * 9.0);
-      wall *= 1.0 - 0.07 * under * streak * step(1.0, cell.y) * step(0.35, h2);
-    }
-  }
-  // horizontal floor line + frames + sills (light stone)
-  float fr = 0.035;
-  float frameMask = smoothstep(wx0 - fr - fw.x, wx0 - fr + fw.x, f.x) * (1.0 - smoothstep(wx1 + fr - fw.x, wx1 + fr + fw.x, f.x))
-                  * smoothstep(wy0 - fr * 1.6 - fw.y, wy0 - fr * 1.6 + fw.y, f.y) * (1.0 - smoothstep(wy1 + fr - fw.y, wy1 + fr + fw.y, f.y));
-  vec3 trim = mix(vec3(0.92, 0.88, 0.80), wall * 1.25, 0.35);
-  if (glass) {
-    // curtain wall: slim mullions, reflective spandrels
-    trim = vec3(0.62, 0.64, 0.68);
-    wall = mix(wall * 0.55, uSkyTop * 0.35 + wall * 0.25, 0.5);
-  }
-  vec3 col = mix(wall, trim, clamp(frameMask - win, 0.0, 1.0));
-  // lintels over punched windows (a stone band with a keystone), none on shops / glass
-  if (!glass && !shop && cell.y >= 1.0) {
-    float lx = smoothstep(wx0 - fr - 0.05 - fw.x, wx0 - fr - 0.05 + fw.x, f.x) * (1.0 - smoothstep(wx1 + fr + 0.05 - fw.x, wx1 + fr + 0.05 + fw.x, f.x));
-    float ly0 = wy1 + fr, ly1 = wy1 + fr + 0.075;
-    float lyy = smoothstep(ly0 - fw.y, ly0 + fw.y, f.y) * (1.0 - smoothstep(ly1 - fw.y, ly1 + fw.y, f.y));
-    float key = step(abs(f.x - 0.5), 0.03) * step(wy1, f.y) * step(f.y, ly1 + 0.02);
-    vec3 lintel = matId > 0.5 && matId < 1.5 ? mix(wall * 0.85, trim, 0.35) : trim * 1.02;
-    col = mix(col, lintel, clamp(max(lx * lyy, key), 0.0, 1.0) * (1.0 - win));
-  }
-  // shutters beside windows (old town)
-  if (shutter && cell.y >= 1.0) {
-    float sw = winW * 0.5 + 0.02;
-    float inY = step(wy0, f.y) * step(f.y, wy1);
-    float sh = inY * (step(wx0 - sw, f.x) * step(f.x, wx0 - 0.01) + step(wx1 + 0.01, f.x) * step(f.x, wx1 + sw));
-    vec3 shCol = mix(vec3(0.27, 0.45, 0.38), vec3(0.30, 0.42, 0.62), step(0.5, hb));
-    shCol = mix(shCol, vec3(0.62, 0.36, 0.22), step(0.8, hb));
-    float slats = 0.85 + 0.15 * step(0.5, fract(f.y * fh * 5.0));
-    if (h3 < 0.18) { sh = 0.0; win *= 1.0; }
-    col = mix(col, shCol * slats, sh);
-    if (h3 < 0.18) { col = mix(col, shCol * slats, win); win = 0.0; } // closed
-  }
-
-  // ---- the room behind the glass (a small interior box, ray-cast)
-  vec3 N = normalize(vWNrm);
-  // a flat face (a roof drawn with the facade material, far massing): plain wall, no windows,
-  // and a safe tangent (cross(up, N) is zero there: normalizing it was NaN, which bloom spreads)
-  vec3 Tc = cross(vec3(0.0, 1.0, 0.0), N);
-  vec3 T = dot(Tc, Tc) > 1e-6 ? normalize(Tc) : vec3(1.0, 0.0, 0.0);
-  if (abs(N.y) > 0.7) { col = wall * 0.9; win = 0.0; }
-  vec3 V = normalize(cameraPosition - vWPos);
-  float vz = clamp(dot(V, N), 0.06, 1.0); // two unit vectors can dot to 1.0000001
-  vec2 winM = vec2((wx1 - wx0) * bay, (wy1 - wy0) * fh);
-  vec2 wp = vec2((f.x - wx0) / max(wx1 - wx0, 1e-3), (f.y - wy0) / max(wy1 - wy0, 1e-3));
-  vec3 ro = vec3((wp.x - 0.5) * winM.x, wp.y * winM.y, 0.0);
-  vec3 rd = normalize(vec3(-dot(V, T), -dot(V, vec3(0.0, 1.0, 0.0)), vz));
-  float roomW = winM.x * 0.5 + 0.9 + h2 * 1.2;
-  float floorY = -wy0 * fh, ceilY = (1.0 - wy0) * fh - 0.15;
-  float depth = 3.0 + h1 * 2.5;
-  if (shop) { roomW = winM.x * 0.5 + 0.4; depth = 5.0; }
-  float tx = (sign(rd.x) * roomW - ro.x) / (abs(rd.x) > 1e-4 ? rd.x : 1e-4);
-  float ty = ((rd.y < 0.0 ? floorY : ceilY) - ro.y) / (abs(rd.y) > 1e-4 ? rd.y : 1e-4);
-  float tz = depth / rd.z;
-  float t = min(min(abs(tx), abs(ty)), tz);
-  vec3 hp = ro + rd * t;
-  vec3 roomTint = mix(vec3(0.95, 0.78, 0.58), vec3(0.85, 0.70, 0.62), h2);
-  roomTint = mix(roomTint, vec3(0.70, 0.78, 0.86), step(0.82, h3));
-  if (glass) roomTint = vec3(0.86, 0.88, 0.92);
-  vec3 room;
-  float surf;
-  if (t == tz) { // back wall, with a picture or a shelf
-    room = roomTint * 0.85;
-    vec2 bp = vec2(hp.x, hp.y - floorY);
-    float pic = step(abs(bp.x - (h1 - 0.5) * 1.2), 0.35) * step(abs(bp.y - 1.6), 0.25);
-    room = mix(room, mix(vec3(0.45, 0.32, 0.28), vec3(0.32, 0.42, 0.55), h3), pic * (1.0 - float(glass)));
-    float sofa = step(bp.y, 0.75) * step(abs(bp.x + (h2 - 0.5)), 0.9);
-    room = mix(room, mix(vec3(0.35, 0.25, 0.22), vec3(0.28, 0.34, 0.42), h1), sofa);
-    surf = 0.8;
-  } else if (t == abs(ty)) {
-    if (rd.y < 0.0) { room = mix(vec3(0.42, 0.27, 0.17), vec3(0.55, 0.45, 0.38), h3); surf = 0.55; }
-    else { room = vec3(0.95, 0.92, 0.86); surf = 1.0;
-      if (glass) room *= 0.8 + 0.6 * step(0.7, fract(hp.z * 0.6)); }
-  } else { room = roomTint * 0.7; surf = 0.65; }
-  // lamp light pooling near the ceiling / a lamp spot
-  float depthFade = exp(-hp.z * 0.22);
-  float lampSpot = exp(-dot(hp.xy - vec2((h2 - 0.5) * roomW, ceilY - 0.6), hp.xy - vec2((h2 - 0.5) * roomW, ceilY - 0.6)) * 0.6);
-
-  // lit or not: by palette.windowGlow, per window, plus per-run variation
-  float hr = ppHash(cell * 1.7 + seed * 0.011 + uRun);
-  float litChance = (shop ? 0.08 + 0.85 * uGlow : 0.03 + 0.62 * uGlow);
-  if (glass) litChance = 0.05 + 0.55 * uGlow;
-  float lit = smoothstep(hr - 0.025, hr + 0.025, litChance);
-  vec3 lampCol = mix(vec3(1.0, 0.72, 0.42), vec3(1.0, 0.82, 0.58), h1);
-  if (glass) lampCol = mix(vec3(0.95, 0.92, 0.85), vec3(1.0, 0.85, 0.65), h3);
-  float glowK = mix(1.1, 2.0, uGlow) * (0.75 + 0.5 * h3);
-  vec3 roomLit = room * lampCol * (0.55 + 0.9 * lampSpot) * surf * (0.55 + 0.45 * depthFade) * glowK;
-  vec3 roomDark = room * 0.05 * surf;
-
-  // curtains (in the window plane): drawn to the sides, some sheers
-  float cl = h3 * 0.38, cr = fract(h3 * 7.3) * 0.38;
-  if (shop || glass) { cl = 0.0; cr = 0.0; }
-  float folds = 0.82 + 0.18 * sin(wp.x * 70.0 + h1 * 6.0);
-  float curtain = 1.0 - step(cl, wp.x) * step(wp.x, 1.0 - cr);
-  vec3 cCol = CURTAINS[int(mod(floor(h1 * 6.0 + hb * 3.0), 6.0))];
-  float sheer = (!shop && !glass && h2 > 0.72) ? 0.55 : 0.0; // a sheer across the whole window
-
-  // glass: reflection of the sky, strongest at grazing angles and on dark windows
-  float fres = 0.18 + 0.82 * pow(max(1.0 - vz, 0.0), 4.0);
-  vec3 refl = mix(uSky, uSkyTop, clamp(wp.y * 0.8 + 0.2, 0.0, 1.0));
-
-  vec3 glassAlb = mix(roomDark, vec3(0.02, 0.025, 0.035), 0.5);
-  vec3 em = mix(vec3(0.0), roomLit, lit);
-  // curtains: diffuse cloth, back-lit when the room is lit
-  glassAlb = mix(glassAlb, cCol * folds * 0.75, curtain);
-  em = mix(em, cCol * folds * lampCol * 0.9 * glowK * lit, curtain);
-  glassAlb = mix(glassAlb, cCol * 0.6, sheer * (1.0 - curtain));
-  em = mix(em, mix(em, cCol * lampCol * glowK * 0.8, 0.7) , sheer * (1.0 - curtain) * lit);
-  // muntins: a cross on punched windows
-  if (!shop && !glass) {
-    float mt = (1.0 - step(0.022, abs(wp.x - 0.5))) + (1.0 - step(0.03, abs(wp.y - 0.62)));
-    mt = clamp(mt, 0.0, 1.0);
-    glassAlb = mix(glassAlb, trim * 0.9, mt);
-    em *= 1.0 - mt;
-  }
-  if (glass) em *= 0.7;
-  em += refl * fres * ((glass ? 0.6 : 0.42) - 0.3 * lit) * (1.0 - curtain * 0.7);
-
-  col = mix(col, glassAlb, win);
-  diffuseColor.rgb = col;
-  fWin = win;
-  // NaN-proof: a wall pixel never takes the window path's emission (NaN * 0 is NaN),
-  // and a bad value anywhere falls back to the plain wall (bloom would spread it over the frame)
-  fEmit = win > 0.0 ? em * win : vec3(0.0);
-  if (ppBad(fEmit) || ppBad(col)) { fEmit = vec3(0.0); diffuseColor.rgb = wall; fWin = 0.0; }
-}
-`)
+      .replace('#include <common>', `#include <common>\n${HASH}\n${FACADE_PARS}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${FACADE_SURFACE}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-roughnessFactor = mix(roughnessFactor, 0.2, fWin);`)
+roughnessFactor = fRough;`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${FACADE_NORMAL}`)
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>\n${FACADE_SPECULAR}`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${FACADE_LIGHT}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 totalEmissiveRadiance += fEmit;`);
   };
-  facade.customProgramCacheKey = () => 'pp-facade-4';
+  facade.customProgramCacheKey = () => 'pp-facade-5';
 
   // ----------------------------------------------------------------- props
   const props = new MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0 });
@@ -609,12 +400,14 @@ if (vLeaf.z > 0.5 && vLeaf.z < 8.5 && ppLeaf(vLeaf).x < 0.5) discard;`);
   // ----------------------------------------------------------------- cloth
   const cloth = new MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: DoubleSide });
   cloth.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uTime: U.uTime, uBreeze: U.uBreeze, uBreezeO: U.uBreezeO });
+    Object.assign(sh.uniforms, { uTime: U.uTime, uBreeze: U.uBreeze, uBreezeO: U.uBreezeO, uNoise: { value: noiseTexture() } });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 ${BREEZE_GLSL}
-attribute vec2 aSway;`)
+attribute vec2 aSway;
+varying vec3 vClothP;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
+vClothP = position;
 {
   // aSway.x: how free this vertex is (0 at the line / pole, 1 at the free edge)
   vec3 wp0 = (modelMatrix * vec4(transformed, 1.0)).xyz;
@@ -629,8 +422,12 @@ attribute vec2 aSway;`)
   transformed += wd * aSway.x * wind * 0.45;
   transformed.y += aSway.x * (wind * 0.12 - 0.04);
 }`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>\n${CLOTH_PARS}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${CLOTH_SURFACE}`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${CLOTH_LIGHT}`);
   };
-  cloth.customProgramCacheKey = () => 'pp-cloth-2';
+  cloth.customProgramCacheKey = () => 'pp-cloth-3';
 
   // ----------------------------------------------------------------- water
   const water = new MeshStandardMaterial({ color: 0x3a5a6a, roughness: 0.1, metalness: 0.15 });

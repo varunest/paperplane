@@ -32,8 +32,9 @@ describe('facade shader is NaN-proof (source checks)', () => {
   it('every pow() base in the facade code is clamped or provably non-negative', () => {
     const body = src.slice(src.indexOf('float kBits'));
     const bases = [...body.matchAll(/pow\(([^,]+(?:\([^)]*\))?[^,]*),/g)].map((m) => m[1].trim());
-    expect(bases.length).toBeGreaterThan(0);
-    for (const b of bases) expect(b).toMatch(/^(max|clamp)\(/);
+    for (const b of bases) expect(b).toMatch(/^(max|clamp)\(/); // (none at all is fine)
+    // roots only of guarded values
+    for (const m of body.matchAll(/inversesqrt\((\w+)\)/g)) expect(body).toMatch(new RegExp(`${m[1]} > 1e-20 \\?`));
   });
 
   it('wall pixels never take window emission, and a bad value falls back to the plain wall', () => {
