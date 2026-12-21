@@ -175,9 +175,9 @@ const LIGHTS_FRAGMENT = /* glsl */`#include <lights_fragment_begin>
   vec3 kH = normalize( vec3( 0.45, 0.8, 0.4 ) * 0.985 + geometryViewDir );   // the lamps' key, see storyKey
   if ( stTile == 5 ) {
     // skin: scattered light wraps past the terminator, red the furthest
-    vec3 w = vec3( 0.26, 0.13, 0.08 );
+    vec3 w = vec3( 0.22, 0.14, 0.1 );
     vec3 wrap = saturate( ( vec3( nl ) + w ) / ( 1.0 + w ) ) - saturate( nl );
-    reflectedLight.directDiffuse += sC * alb * RECIPROCAL_PI * ( wrap * 0.9 + vec3( 1.0, 0.42, 0.24 ) * edge * edge * edge * ( 0.05 + 0.95 * toSun ) * 0.36 );
+    reflectedLight.directDiffuse += sC * alb * RECIPROCAL_PI * ( wrap * 0.9 + vec3( 1.0, 0.64, 0.48 ) * edge * edge * edge * ( 0.05 + 0.95 * toSun ) * 0.15 );
     stKeySpec = vec3( 0.07 * pow( saturate( dot( normal, kH ) ), 22.0 ) );
   } else if ( stTile == 1 ) {
     // hair: tangents run along v of the strand's uv

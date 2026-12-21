@@ -324,7 +324,7 @@ export function* createHerSceneSteps(ctx) {
     far.target.fromArray(sampleTrack([[0, farLap], [2.3, farLap], [2.85, holdF], [5.6, holdF], [6.4, lowerF]], st));
     // the letter follows the hands down at the end; unfolds top then bottom
     letter.position.y = 0.19 - smoother(segment(st, 5.6, 6.4)) * 0.06;
-    letter.position.z = 0.3 - smoother(segment(st, 5.6, 6.4)) * 0.045;
+    letter.position.z = 0.3 - smoother(segment(st, 5.6, 6.4)) * 0.022;
     letter.position.x = sideSign * 0.0;
     hingeTop.rotation.x = (Math.PI - 0.06) * (1 - easeInOutSine(segment(st, 3.0, 3.6)));
     hingeBot.rotation.x = -(Math.PI - 0.1) * (1 - easeInOutSine(segment(st, 3.5, 4.1)));

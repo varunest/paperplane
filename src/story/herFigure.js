@@ -17,7 +17,8 @@ import { strand, paintFn, detail, ell } from './characters.js';
 import { D } from './characterMaterial.js';
 
 // ------------------------------------------------------------------ small maths
-const { hypot, sqrt, abs, sin, cos, exp, max, min, PI } = Math;
+const { sqrt, abs, sin, cos, exp, max, min, PI } = Math;
+const hypot = (x, y, z = 0) => sqrt(x * x + y * y + z * z);   // Math.hypot is many times slower
 const sstep = (a, b, x) => { const t = min(1, max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const mix = (a, b, k) => a + (b - a) * k;
 const gauss = (x, s) => exp(-((x / s) ** 2));
@@ -103,18 +104,30 @@ const EYE = { x: 3.12, y: 9.75, z: 5.85, r: 1.3 };
 const NECK_CUT = -9.5;                             // the neck ends inside the jumper
 
 /** Skull, face and neck without the fine features (also what the hair grows on). */
+const dNeck = (ax, y, z, F) => dCap(ax, y, z, 0, 3, -2.4 - F.back, 0, -13, -4.6 - F.back * 1.4, F.neck, F.neck2);
 function dMass(ax, y, z) {
   let d = dEll(ax, y, z, 0, 12.6, -1.3, 7.2, 8.4, 9.1);
   d = smin(d, dEll(ax, y, z, 0, 13.0, 2.3, 5.7, 5.0, 5.75), 1.6);             // forehead
   d = smin(d, dEll(ax, y, z, 0, 6.6, 2.1, 5.25, 7.35, 5.7), 1.8);             // the oval of the face
   return d;
 }
-function dHead(x, y, z) {
+/**
+ * What differs between the two faces: neck (its radii, how far back it leans), jaw, edge (the
+ * hairline: polar angle by azimuth), warp (how far the grid's columns crowd toward the face).
+ */
+const HER = { relax: 8, cols: 108, rows: 82, neck: 4.0, neck2: 4.5, back: 0, jaw: 0, warp: 0.76, hidden: 0.16, fade: 0.085, edge: (az) => 0.97 + 0.6 * sstep(0.35, 1.35, az) };
+const HIM = {
+  relax: 3, cols: 80, rows: 66,
+  cut: -5, neck: 4.9, neck2: 5.4, back: 0.6, jaw: 0.75, warp: 0.1, hidden: 0.4, fade: 0.34,
+  // short back and sides: round the ears, then down to a tapered nape
+  edge: (az) => 0.93 + 0.62 * sstep(0.35, 1.35, az) + 0.42 * sstep(1.75, 2.05, az) + 0.28 * sstep(2.1, 2.7, az),
+};
+function dHead(x, y, z, F) {
   const ax = sqrt(x * x + 0.01);
   let d = dMass(ax, y, z);
   d = smin(d, dEll(ax, y, z, 4.1, 7.9, 4.0, 1.75, 1.35, 2.1), 2.2);          // cheekbones
   d = smin(d, dEll(ax, y, z, 3.0, 5.75, 5.3, 1.95, 1.9, 1.8), 2.2);          // the smile lifts the cheeks
-  d = smin(d, dEll(ax, y, z, 3.4, 2.7, 0.9, 1.1, 1.7, 2.3), 1.9);           // jaw corner
+  d = smin(d, dEll(ax, y, z, 3.4 + F.jaw, 2.7, 0.9, 1.1, 1.7, 2.3), 1.9);           // jaw corner
   d = smin(d, dEll(ax, y, z, 0, 0.75, 6.0, 1.6, 1.5, 1.6), 1.9);           // chin
   d = smin(d, dEll(ax, y, z, 0, 3.5, 5.6, 2.5, 1.9, 2.2), 1.6);              // the mouth's barrel
   d = smin(d, dCap(ax, y, z, 1.0, 11.1, 7.45, 4.3, 11.35, 5.75, 0.45, 0.4), 1.3); // brow ridge
@@ -128,15 +141,16 @@ function dHead(x, y, z) {
     d = smin(d, dCap(ax, y, z, 0.4, 3.74, 7.62, 2.55, 3.86, 6.6, 0.27, 0.07), 0.4); // upper lip
     d = smin(d, dCap(ax, y, z, 0, 2.88, 7.5, 1.9, 3.35, 6.7, 0.4, 0.12), 0.4); // lower lip
   }
-  d = smin(d, dCap(ax, y, z, 0, 3, -2.4, 0, -13, -4.6, 4.0, 4.5), 1.6);     // neck
-  d = smin(d, dCap(ax, y, z, 5.0, 5.2, -2.4, 1.3, -11, 0.7, 0.7, 0.75), 1.7); // sternomastoids
+  d = smin(d, dNeck(ax, y, z, F), 1.6);
+  d = smin(d, dCap(ax, y, z, 5.0, 5.2, -2.4 - F.back, 1.3, -11, 0.7 - F.back, 0.7 + F.jaw * 0.3, 0.75), 1.7); // sternomastoids
   return d;
 }
 
 /** Distance from the centre to the outermost surface along a unit direction. */
-function ray(field, dx, dy, dz) {
+function ray(field, dx, dy, dz, cut = NECK_CUT) {
   let R = dy < -0.8 ? 21 : 15;
-  if (dy < 0) R = min(R, (CY - NECK_CUT) / -dy);
+  if (dy < 0) R = min(R, (CY - cut) / -dy);
+  if (field(dx * R, CY + dy * R, dz * R) < 0) return R;   // out through the end of the neck
   for (let i = 0; i < 110; i++) {
     const d = field(dx * R, CY + dy * R, dz * R);
     R -= d * 0.85;
@@ -154,39 +168,40 @@ function lipMask(ax, y) {
   return sstep(top + 0.05, top - 0.14, y) * sstep(bot - 0.12, bot + 0.16, y);
 }
 
-function* headGeo(c, freckles = 0.8) {
+function* headGeo(c, F) {
+  const field = (x, y, z) => dHead(x, y, z, F), freckles = c.freckles ?? 0;
   // columns crowd toward the face, rows toward the band from the brow to the chin
-  const NU = 116, NV = 92, row = NU + 1;
+  const NU = F.cols, NV = F.rows, row = NU + 1;
   const n = row * (NV + 1);
   const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = new Float32Array(n * 2), col = new Float32Array(n * 3), dtl = new Float32Array(n * 2);
   const keep = new Uint8Array(n), P = new Float32Array(n * 3);
   const ink = new THREE.Color(), N = [0, 0, 0];
   const grad = (x, y, z) => {
-    const e = 0.05, a = dHead(x + e, y - e, z - e), b = dHead(x - e, y - e, z + e), d = dHead(x - e, y + e, z - e), f = dHead(x + e, y + e, z + e);
+    const e = 0.05, a = field(x + e, y - e, z - e), b = field(x - e, y - e, z + e), d = field(x - e, y + e, z - e), f = field(x + e, y + e, z + e);
     const nx = a - b - d + f, ny = -a - b + d + f, nz = -a + b - d + f, l = hypot(nx, ny, nz) || 1;
     N[0] = nx / l; N[1] = ny / l; N[2] = nz / l;
   };
   for (let j = 0; j <= NV; j++) {
     const q = j / NV, polar = 0.42 + (PI - 0.44) * (q + 0.085 * sin(2 * PI * q)), sp = sin(polar), cp = cos(polar);
     for (let i = 0; i <= NU; i++) {
-      const w = (i / NU) * 2 * PI - PI, az = w - 0.76 * sin(w), o = j * row + i;
+      const w = (i / NU) * 2 * PI - PI, az = w - F.warp * sin(w), o = j * row + i;
       // under the hair nobody sees the scalp
-      if ((polar < 1.45 && abs(az) > 1.5) || polar < hairline(abs(az)) - 0.16) continue;
+      if ((F === HER && polar < 1.45 && abs(az) > 1.5) || polar < F.edge(abs(az)) - F.hidden) continue;
       keep[o] = 1;
-      const R = ray(dHead, sp * sin(az), cp, sp * cos(az));
+      const R = ray(field, sp * sin(az), cp, sp * cos(az), F.cut);
       P[o * 3] = sp * sin(az) * R; P[o * 3 + 1] = CY + cp * R; P[o * 3 + 2] = sp * cos(az) * R;
     }
     if (j % 4 === 3) yield;
   }
   // where the face turns away from the rays (the side of the nose, the throat) the grid is
   // stretched: let the points spread evenly over the surface
-  for (let k = 0; k < 8; k++) {
+  for (let k = 0; k < F.relax; k++) {
     for (let j = 1; j < NV; j++) {
       for (let i = 1; i < NU; i++) {
         const o = j * row + i, l = o - 1, r = o + 1, u = o - row, d = o + row;
         if (!(keep[o] && keep[l] && keep[r] && keep[u] && keep[d])) continue;
         let x = P[o * 3] * 0.3 + (P[l * 3] + P[r * 3] + P[u * 3] + P[d * 3]) * 0.175, y = P[o * 3 + 1] * 0.3 + (P[l * 3 + 1] + P[r * 3 + 1] + P[u * 3 + 1] + P[d * 3 + 1]) * 0.175, z = P[o * 3 + 2] * 0.3 + (P[l * 3 + 2] + P[r * 3 + 2] + P[u * 3 + 2] + P[d * 3 + 2]) * 0.175;
-        const s = dHead(x, y, z);
+        const s = field(x, y, z);
         grad(x, y, z); x -= N[0] * s; y -= N[1] * s; z -= N[2] * s;
         P[o * 3] = x; P[o * 3 + 1] = y; P[o * 3 + 2] = z;
       }
@@ -201,7 +216,7 @@ function* headGeo(c, freckles = 0.8) {
       grad(x, y, z);
       const [nx, ny, nz] = N;
       let ao = 0;
-      for (const [h, k] of AO) ao += max(0, h - dHead(x + nx * h, y + ny * h, z + nz * h)) * k;
+      for (const [h, k] of AO) ao += max(0, h - field(x + nx * h, y + ny * h, z + nz * h)) * k;
       ao = 1 - min(0.75, ao);
       pos[o * 3] = x / 100; pos[o * 3 + 1] = y / 100; pos[o * 3 + 2] = z / 100;
       nor[o * 3] = nx; nor[o * 3 + 1] = ny; nor[o * 3 + 2] = nz;
@@ -220,8 +235,8 @@ function* headGeo(c, freckles = 0.8) {
       ink.r *= 1 - 0.72 * ns; ink.g *= 1 - 0.85 * ns; ink.b *= 1 - 0.85 * ns;
       mixTo(ink, c.skin3, 0.22 * gauss(ax - mix(3.1, 1.75, sstep(3.4, 6.2, y)), 0.17) * sstep(3.3, 4.2, y) * sstep(6.2, 5.2, y) * face);
       // the roots of the hair darken the skin just before the hairline
-      const hl = Math.acos(cp) - hairline(abs(az));
-      mixTo(ink, c.hair, 0.55 * sstep(0.085, -0.03, hl + 0.007 * sin(az * 41) + 0.006 * sin(az * 97 + 1)) * sstep(1.9, 1.4, abs(az)));
+      const hl = Math.acos(cp) - F.edge(abs(az));
+      mixTo(ink, c.hair, (F === HER ? 0.55 : 0.85) * sstep(F.fade, -0.03, hl + 0.007 * sin(az * 41) + 0.006 * sin(az * 97 + 1)) * (F === HER ? sstep(1.9, 1.4, abs(az)) : 1));
       // the brows' soft base, under the strokes
       const by = browY(ax);
       mixTo(ink, c.brow, 0.7 * gauss(y - by, mix(0.25, 0.13, sstep(1.5, 5, ax))) * sstep(1.1, 1.8, ax) * sstep(5.2, 4.2, ax) * face);
@@ -246,26 +261,24 @@ function* headGeo(c, freckles = 0.8) {
   g.setIndex(idx);
   return g;
 }
-/** The hairline: polar angle by azimuth, front to temple (the roots in FLOW). */
-const hairline = (az) => 0.97 + 0.6 * sstep(0.35, 1.35, az);
 const AO = [[0.35, 0.55], [0.9, 0.3], [2.0, 0.13]];
 const browY = (ax) => 11.35 + 0.42 * sin(min(1, max(0, (ax - 1.2) / 3.9)) * 2.3) - 0.42 * sstep(3.6, 5.2, ax);
 
 /** A point on her face (cm in, metres out) at (x, y), lifted by `lift` cm. */
-function facePt(x, y, lift = 0) {
+function facePt(F, x, y, lift = 0) {
   let z = 12;
-  for (let i = 0; i < 40; i++) { const d = dHead(x, y, z); if (d < 0.004) break; z -= d * 0.85; if (z < 0) break; }
+  for (let i = 0; i < 40; i++) { const d = dHead(x, y, z, F); if (d < 0.004) break; z -= d * 0.85; if (z < 0) break; }
   return V3(x / 100, y / 100, (z + lift) / 100);
 }
 
 /** Brows: short overlapping hairs, up at the inner end, lying outward toward the tail. */
-function* brows(c) {
+function* brows(c, F) {
   const out = [], rnd = rng(17);
   for (const sx of [1, -1]) {
     for (let i = 0; i < 38; i++) {
       const t = i / 37, ax = 1.25 + t * 3.75, y = browY(ax) + (rnd() - 0.5) * 0.24 * (1 - t * 0.7);
       const a = mix(0.95, -0.24, min(1, t * 1.7)) + (rnd() - 0.5) * 0.16, len = mix(0.42, 0.5, t) * (0.8 + rnd() * 0.4);
-      const p0 = facePt(sx * ax, y - 0.08, 0.0), p1 = facePt(sx * (ax + cos(a) * len * 0.5), y + sin(a) * len * 0.5, 0.045), p2 = facePt(sx * (ax + cos(a) * len), y + sin(a) * len * 0.92, 0.01);
+      const p0 = facePt(F, sx * ax, y - 0.08, 0.0), p1 = facePt(F, sx * (ax + cos(a) * len * 0.5), y + sin(a) * len * 0.5, 0.045), p2 = facePt(F, sx * (ax + cos(a) * len), y + sin(a) * len * 0.92, 0.01);
       out.push(strand([p0, p1, p2], c.brow, { w: [0.0006, 0.0002], th: [0.0003, 0.0002], up: [0, 0, 1], seg: 3, radial: 3, soft: 2 }));
     }
     yield;
@@ -274,9 +287,9 @@ function* brows(c) {
 }
 
 /** The line where the lips meet, finer than the face's own mesh: it runs on a little past them, and up. */
-function mouthLine(c) {
+function mouthLine(c, F) {
   const pts = [];
-  for (let i = 0; i <= 12; i++) { const x = mix(-2.85, 2.85, i / 12); pts.push(facePt(x, 3.36 + 0.5 * (x / 2.65) ** 2 + 0.05 * gauss(x, 0.4), 0.004)); }
+  for (let i = 0; i <= 12; i++) { const x = mix(-2.85, 2.85, i / 12); pts.push(facePt(F, x, 3.36 + 0.5 * (x / 2.65) ** 2 + 0.05 * gauss(x, 0.4), 0.004)); }
   return strand(pts, c.lipLine, { w: [0.0011, 0.0011], th: [0.0003, 0.0003], up: [0, 0, 1], seg: 24, radial: 4, soft: 1, prof: (t) => 0.15 + 0.85 * sin(PI * t) ** 0.7 });
 }
 
@@ -295,7 +308,8 @@ function ears(c) {
       closed: true, tile: D.SKIN, weight: 1,
       tint: (u, v, p, col) => { col.multiplyScalar(1 - 0.4 * sstep(0.6, 0.15, v)); mixTo(col, c.skin3, 0.4 * gauss(v - 0.8, 0.12)); },
     });
-    out.push(g, ell([0.0021, 0.0021, 0.0017], c.gold, [sx * 0.0712, 0.0562, -0.0122], null, 10));
+    out.push(g);
+    if (c.gold) out.push(ell([0.0021, 0.0021, 0.0017], c.gold, [sx * 0.0712, 0.0562, -0.0122], null, 10));
   }
   return out;
 }
@@ -369,19 +383,18 @@ function paintAs(g, hex, fn) {
 }
 
 // ------------------------------------------------------------------ hair
-let scalpTable = null;
 const ST = 48;
 /** The radius the hair lies on (cm), by polar angle and azimuth: a small table over the skull. */
-function scalpR(d) {
-  if (!scalpTable) {
-    scalpTable = new Float32Array((ST + 1) * (ST + 1));
+function scalpR(d, F = HER) {
+  if (!F.scalp) {
+    F.scalp = new Float32Array((ST + 1) * (ST + 1));
     for (let j = 0; j <= ST; j++) for (let i = 0; i <= ST; i++) {
-      const po = (j / ST) * 2.4, az = (i / ST) * PI;
-      scalpTable[j * (ST + 1) + i] = ray((x, y, z) => smin(dMass(abs(x), y, z), dCap(abs(x), y, z, 0, 3, -2.4, 0, -13, -4.6, 4.45, 4.75), 1.6), sin(po) * sin(az), cos(po), sin(po) * cos(az));
+      const po = (j / ST) * 2.6, az = (i / ST) * PI;
+      F.scalp[j * (ST + 1) + i] = ray((x, y, z) => smin(dMass(abs(x), y, z), dNeck(abs(x), y, z, F), 1.6), sin(po) * sin(az), cos(po), sin(po) * cos(az));
     }
   }
-  const fj = min(ST - 0.001, Math.acos(max(-1, min(1, d.y))) / 2.4 * ST), fi = min(ST - 0.001, abs(Math.atan2(d.x, d.z)) / PI * ST);
-  const j = Math.floor(fj), i = Math.floor(fi), u = fi - i, v = fj - j, W = ST + 1, T = scalpTable;
+  const fj = min(ST - 0.001, Math.acos(max(-1, min(1, d.y))) / 2.6 * ST), fi = min(ST - 0.001, abs(Math.atan2(d.x, d.z)) / PI * ST);
+  const j = Math.floor(fj), i = Math.floor(fi), u = fi - i, v = fj - j, W = ST + 1, T = F.scalp;
   return (T[j * W + i] * (1 - u) + T[j * W + i + 1] * u) * (1 - v) + (T[(j + 1) * W + i] * (1 - u) + T[(j + 1) * W + i + 1] * u) * v;
 }
 const dirOf = (po, az) => V3(sin(po) * sin(az), cos(po), sin(po) * cos(az));
@@ -430,6 +443,7 @@ function flowPt(q, sx, v, off) {
 /** A lock lying on the hair: an arched ribbon, open underneath (half the triangles of a tube). */
 function ribbon(pts, hex, { w, th, up, seg, prof }) {
   const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal'), O = V3(0, 0, 0), T = V3(0, 0, 0), U = V3(0, 0, 0), S = V3(0, 0, 0);
+  curve.arcLengthDivisions = seg * 3;
   const g = surface(2, seg, (u, v, p) => {
     curve.getPointAt(v, O); curve.getTangentAt(v, T);
     U.copy(up(O)); U.addScaledVector(T, -U.dot(T)).normalize(); S.crossVectors(T, U);
@@ -533,16 +547,80 @@ function* hairGeo(c) {
   return { hp, sway, swayPivot: [0, 0.17, 0.02] };
 }
 
-/** Everything of her head: {stat, eyes, hair}. */
-export function* herHead(c) {
-  const stat = [yield* headGeo(c)];
+/**
+ * His hair: short back and sides, a little longer on top, growing out of a whorl at the crown.
+ * He is mostly seen from behind, so the nape is what matters: the locks shorten and thin
+ * toward it, single clipped hairs run out past them, and the skin's own colour carries the fade.
+ */
+function* shortHair(c) {
+  const hp = [], sway = [], rnd = rng(1207), F = HIM, tone = new THREE.Color(), t2 = new THREE.Color();
+  const pick = (k) => tone.set(c.hair3).lerp(t2.set(c.hair), min(1, k * 1.5)).lerp(t2.set(c.hair2), max(0, k - 0.6) * 1.4).getHex();
+  const short = (hex, k) => tone.set(hex).lerp(t2.set(c.skin3), k).getHex();   // clipped close, the skin shows through
+  const whorl = dirOf(0.5, PI - 0.25);
+  // how thick the hair lies: full on top, clipped to nothing at the edge
+  const thick = (po, az) => { const left = F.edge(abs(az)) - po; return 0.06 + 1.15 * sstep(0.02, 1.0, left) * mix(1, 0.8, sstep(2, 3, abs(az))); };
+  const f = V3(0, 0, 0), n = V3(0, 0, 0), sw = V3(0, 0, 0);
+  const flow = (d, out) => {
+    out.copy(d).sub(whorl);
+    const near = exp(-out.lengthSq() / 0.12), front = sstep(0.1, 0.75, d.z) * sstep(-0.1, 0.5, d.y);
+    out.normalize().lerp(sw.crossVectors(whorl, d).normalize(), 0.8 * near);
+    out.lerp(sw.set(-0.7, -0.1, 0.7), front * 0.7);
+    out.y -= 0.9 * (1 - max(0, d.y));
+    return out.addScaledVector(d, -out.dot(d)).normalize();
+  };
+  const grow = (po, az, len, off0, off1, twist, steps = 4) => {
+    const d = dirOf(po, az), pts = [];
+    for (let k = 0; k <= steps; k++) {
+      const p1 = Math.acos(max(-1, min(1, d.y))), a1 = Math.atan2(d.x, d.z);
+      pts.push(d.clone().multiplyScalar(scalpR(d, F) + thick(p1, a1) + mix(off0, off1, k / steps)).add(CENTRE).multiplyScalar(0.01));
+      flow(d, f); if (twist) f.applyAxisAngle(n.copy(d), twist);
+      d.addScaledVector(f, len / steps / 10).normalize();
+    }
+    return pts;
+  };
+  // the mass under the locks
+  hp.push(surface(56, 22, (u, v, p) => {
+    const az = u * 2 * PI - PI, po = v * (F.edge(abs(az)) - 0.02), d = dirOf(max(0.001, po), az);
+    p.copy(d).multiplyScalar(scalpR(d, F) + thick(po, az) - 0.12 - 0.12 * sstep(0.85, 1, v) + 0.06 * sin(az * 23 + v * 6)).add(CENTRE).multiplyScalar(0.01);
+  }, c.hair, { closed: true, tile: D.HAIR, weight: 0.95, ru: 9, rv: 1.6, tint: (u, v, p, col) => col.multiplyScalar(0.62) }));
   yield;
-  stat.push(mouthLine(c), ...(yield* brows(c)), ...ears(c));
+  for (let i = 0; i < 560; i++) {
+    const po = Math.acos(1 - ((i + 0.5) / 560) * 1.68), az = ((i * 2.39996) % (2 * PI)) - PI, left = F.edge(abs(az)) - po;
+    if (left < 0.05) continue;
+    const a = rnd(), b = rnd(), e = rnd(), top = sstep(0.25, 1.0, left), len = mix(1.3, 4.6, top) * (0.75 + 0.5 * a), w = mix(0.0028, 0.0085, top) * (0.55 + 0.8 * e * e);
+    const g = ribbon(grow(po, az, len, 0.02 + 0.05 * b, (0.08 + 0.28 * a) * top, (b - 0.5) * 0.5), short(pick(0.2 + 0.8 * rnd()), 0.3 * (1 - top)), {
+      w: [w, w * 0.6], th: [0.0026 * mix(0.4, 1, top), 0.0014], up: hairUp, seg: 7, prof: (t) => sstep(-0.1, 0.18, t) * (1 - 0.93 * sstep(0.55, 1, t)),
+    });
+    (dirOf(po, az).z > 0.45 && po < 0.95 ? sway : hp).push(g);
+    if (i % 60 === 59) yield;
+  }
+  // clipped hairs along the edge, finer and sparser the further down
+  for (let i = 0; i < 520; i++) {
+    const az = (rnd() < 0.5 ? 1 : -1) * mix(1.35, PI, rnd() ** 0.7), out = rnd() ** 1.6, po = F.edge(abs(az)) - 0.16 + 0.3 * out, d = dirOf(po, az);
+    const p = d.clone().multiplyScalar(scalpR(d, F) + 0.01), dn = V3(0, -1, 0).addScaledVector(d, d.y).normalize(), l = mix(0.75, 0.3, out) * (0.7 + 0.6 * rnd());
+    dn.x += (rnd() - 0.5) * 0.5;
+    const q = p.clone().addScaledVector(dn, l * 0.5).addScaledVector(d, 0.05), t = p.clone().addScaledVector(dn, l).addScaledVector(d, 0.03);
+    hp.push(detail(strand([p, q, t].map((v) => v.add(CENTRE).multiplyScalar(0.01)), short(pick(0.3 + 0.5 * rnd()), 0.18 + 0.3 * out), { w: [0.0006, 0.0002], th: [0.0005, 0.0002], up: hairUp, seg: 2, radial: 3, soft: 1.3 }), D.HAIR, 0.6, 0.1, 1));
+  }
+  // single hairs that never lie down: the sun finds them along his outline
+  for (let i = 0; i < 70; i++) {
+    const pts = grow(rnd() * 1.1, PI + (rnd() - 0.5) * 3.4, 2.5 + rnd() * 2.5, 0.1, 0.4 + rnd() * 0.6, (rnd() - 0.5) * 1.6);
+    hp.push(detail(strand(pts, pick(0.8), { w: [0.0006, 0.0002], th: [0.0005, 0.0002], up: hairUp, seg: 5, radial: 3, soft: 1 }), D.HAIR, 0.5, 0.1, 1));
+  }
+  return { hp, sway, swayPivot: [0, 0.19, 0.03] };
+}
+
+/** Everything of a head: {stat, eyes, hair}. */
+export function* figureHead(c, who) {
+  const F = who === 'her' ? HER : HIM;
+  const stat = [yield* headGeo(c, F)];
+  yield;
+  stat.push(mouthLine(c, F), ...(yield* brows(c, F)), ...ears(c));
   yield;
   const eyes = yield* eyeGeo(c);
   stat.push(...eyes.stat);
   yield;
-  const hair = yield* hairGeo(c);
+  const hair = F === HER ? yield* hairGeo(c) : yield* shortHair(c);
   return { stat, eyes, hair };
 }
 
@@ -694,24 +772,24 @@ export function* herLower(c, drop) {
   yield;
   for (const sx of [1, -1]) {
     // one leg crossed a touch behind the other at the ankle
-    const ax = sx * 0.062, az = 0.455 + (sx > 0 ? 0.035 : -0.02), ay = drop + 0.1;
+    const ax = sx * 0.062, az = 0.455 + (sx > 0 ? 0.035 : -0.02), ay = drop + 0.105;
     const kx = sx * 0.078;
     out.push(surface(18, 14, (u, v, p) => {
-      const a = u * 2 * PI, y = mix(-0.2, ay, v), q = (y + 0.02) / (ay + 0.02), r = 0.047 - 0.017 * sstep(0.35, 1, q) + 0.004 * gauss(q - 0.4, 0.2);
-      p.set(mix(kx, ax, q) + sin(a) * r, y, mix(0.44, az, q) + cos(a) * r - (cos(a) < 0 ? 0.012 * gauss(q - 0.4, 0.25) : 0));
+      const a = u * 2 * PI, y = mix(-0.2, ay, v), q = (y + 0.02) / (ay + 0.02), r = 0.047 - 0.019 * sstep(0.35, 1, q) + 0.004 * gauss(q - 0.4, 0.2);
+      p.set(mix(kx, ax, q) + sin(a) * r, y, mix(0.44, az - 0.01, q) + cos(a) * r - (cos(a) < 0 ? 0.012 * gauss(q - 0.4, 0.25) : 0));
     }, c.legs, { closed: true, tile: D.WEAVE, weight: 0.12, ru: 6, rv: 8, tint: (u, v, p, col) => col.multiplyScalar(mix(0.45, 1, sstep(0, 0.4, v)))  }));
     yield;
     // ankle boots: a soft shaft, a rounded almond toe, a low stacked heel
     const place = (p) => { const s = sin(sx * 0.16), k = cos(sx * 0.16), x = p.x, z = p.z; p.set(ax + x * k + z * s, p.y + drop, az - 0.012 - x * s + z * k); };
     out.push(surface(24, 16, (u, v, p) => {
-      const a = u * 2 * PI, y = mix(0.125, 0.05, v), r = 0.037 + 0.0035 * sstep(0.7, 1, v) + 0.0012 * sin(y * 210 + sin(a) * 2) * sstep(0.2, 0.7, v);
+      const a = u * 2 * PI, y = mix(0.135, 0.045, v), r = 0.0385 + 0.0025 * sstep(0.7, 1, v) + 0.0012 * sin(y * 210 + sin(a) * 2) * sstep(0.2, 0.7, v);
       p.set(sin(a) * r, y, cos(a) * r * 1.1 + 0.012 * v * v); place(p);
-    }, c.shoes, { closed: true, tint: (u, v, p, col) => { if (v < 0.05) col.multiplyScalar(0.55); } }));
+    }, c.shoes, { closed: true, tile: D.FUR, weight: 0.2, ru: 3, rv: 2, tint: (u, v, p, col) => { if (v < 0.05) col.multiplyScalar(0.55); } }));
     out.push(surface(28, 16, (u, v, p) => {
-      const a = u * 2 * PI, t = v * PI, z = -cos(t), r = sin(t) ** 0.62, w = 0.037 * (1 - 0.12 * z) * (z > 0.4 ? 1 - 0.22 * sstep(0.4, 1, z) : 1), top = mix(0.07, 0.034, sstep(-0.1, 0.95, z));
+      const a = u * 2 * PI, t = v * PI, z = -cos(t), r = max(0, sin(t)) ** 0.34, w = 0.036 * (1 - 0.12 * z) * (z > 0.4 ? 1 - 0.1 * sstep(0.4, 1, z) : 1), top = mix(0.07, 0.034, sstep(-0.1, 0.95, z));
       const up = cos(a);
       p.set(sin(a) * w * r, max(0.012, 0.02 + up * r * (up > 0 ? top : 0.012)), z * 0.108 + 0.048); place(p);
-    }, c.shoes, { closed: true, tint: (u, v, p, col) => { if (v > 0.8) col.multiplyScalar(0.88); } }));
+    }, c.shoes, { closed: true, tile: D.FUR, weight: 0.2, ru: 3, rv: 2, tint: (u, v, p, col) => { if (v > 0.8) col.multiplyScalar(0.88); } }));
     out.push(surface(24, 3, (u, v, p) => {
       const a = u * 2 * PI, k = cos(a), w = 0.036 * (1 - 0.15 * sstep(0.2, 1, k));
       p.set(sin(a) * w, v < 0.2 ? 0.016 : v < 0.8 ? 0.004 : 0.004, k * 0.111 + 0.048); if (v > 0.8) p.set(0, 0.004, 0.048); place(p);
@@ -779,7 +857,7 @@ function settle(g, sx) {
   const P = g.attributes.position, N = g.attributes.normal, C = g.attributes.color, e = 0.0006;
   const grad = (x, y, z) => {
     const a = dHand(x + e, y - e, z - e), b = dHand(x - e, y - e, z + e), c2 = dHand(x - e, y + e, z - e), d = dHand(x + e, y + e, z + e);
-    const v = [a - b - c2 + d, -a - b + c2 + d, -a + b - c2 + d], l = hypot(...v) || 1;
+    const v = [a - b - c2 + d, -a - b + c2 + d, -a + b - c2 + d], l = hypot(v[0], v[1], v[2]) || 1;
     return [v[0] / l, v[1] / l, v[2] / l];
   };
   for (let i = 0; i < P.count; i++) {
@@ -804,6 +882,7 @@ function* hand(c, sx) {
   const nail = new THREE.Color();
   for (const b of bones) {
     const curve = new THREE.CatmullRomCurve3(b.pts, false, 'centripetal'), O = V3(0, 0, 0), T = V3(0, 0, 0), A = V3(0, 0, 0), B = V3(0, 0, 0);
+    curve.arcLengthDivisions = 40;
     const thumb = b === bones[4], Zf = thumb ? V3(0.55, 0, 0.83) : V3(1, 0, 0);
     out.push(settle(surface(10, 15, (u, v, p) => {
       const a = u * 2 * PI, t = min(1, v / 0.9);

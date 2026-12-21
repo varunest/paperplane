@@ -1,10 +1,10 @@
-// Stylized procedural people (and a pigeon/robin, ducks and a dog), in the
-// spirit of a hand-made animated short: soft sculpted forms with real detail
-// at the scale the close-ups see. Heads are one sculpted surface (a radius per
-// direction: jaw, chin, cheeks, brow, eye sockets) with eyeballs, irises,
-// catchlights, lids that blink, a nose, lips and ears laid onto it; hair is a
-// scalp cap under layered, tapered locks grown over it; hands have jointed
-// fingers and nails; clothes carry seams, cables, cuffs, buttons and folds.
+// Procedural people (and a pigeon/robin, ducks and a dog): soft sculpted forms with
+// real detail at the scale the close-ups see. The two people of the story, him at the
+// window and her on the bench, have heads (and she a whole figure) of their own in
+// herFigure.js; this file holds the rig, his clothes, and the simpler window cleaner.
+// The cleaner's head is one sculpted surface (a radius per direction: jaw, chin, cheeks,
+// brow, eye sockets) with eyeballs, lids that blink, a nose, lips and ears laid onto it;
+// hands have jointed fingers and nails; clothes carry seams, cables, cuffs and folds.
 // Each rigid body part is ONE merged, vertex-coloured mesh, so a whole person
 // is about a dozen draw calls (lower body, torso, head, hair, swaying locks,
 // upper and lower lids, two upper arms, two forearms+hands).
@@ -25,7 +25,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { damp } from './cameraPaths.js';
 import { runSync } from './framing.js';
-import { herHead, herTorso, herLower, herUpperArm, herForearm } from './herFigure.js';
+import { figureHead, herTorso, herLower, herUpperArm, herForearm } from './herFigure.js';
 import { D, makeSoftMaterial, tintSoftMaterial } from './characterMaterial.js';
 
 // ------------------------------------------------------------------ IK (pure)
@@ -300,6 +300,7 @@ const _cA = new THREE.Color(), _cB = new THREE.Color();
  */
 export function strand(pts, hex, { w = [0.02, 0.002], th = [0.006, 0.0015], up = null, seg = 10, radial = 7, prof = null, tip = null, tipFrom = 0, soft = 0 } = {}) {
   const curve = new THREE.CatmullRomCurve3(pts.map((p) => (p.isVector3 ? p.clone() : new THREE.Vector3(p[0], p[1], p[2]))), false, 'centripetal');
+  curve.arcLengthDivisions = Math.max(16, seg * 3);   // (three measures 200 points by default)
   const R = radial, N = seg, ring = R + 1;
   const nv = (N + 1) * ring + 2;
   const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), col = new Float32Array(nv * 3);
@@ -602,12 +603,6 @@ function* headSkin(c, spec) {
     // a little shade in the sockets and under the jaw
     const sock = gdir(dx, dy, dz, FEAT.eyeL, 0.2) + gdir(dx, dy, dz, FEAT.eyeR, 0.2);
     col.multiplyScalar(1 - 0.12 * sock - 0.1 * sstep(0.04, -0.01, y) * sstep(-0.02, 0.06, z));
-    // clipped short below the hair: the skin darkens gradually into the hairline
-    if (spec.hair === 'tousled') {
-      const az = Math.atan2(dx, dz), polar = Math.acos(THREE.MathUtils.clamp(dy, -1, 1));
-      const edge = tousledEdge(az), wob = 0.05 * Math.sin(az * 9) + 0.03 * Math.sin(az * 23 + 1);
-      mixTo(col, c.hair3 ?? c.hair, 0.72 * sstep(edge + 0.2 + wob, edge - 0.12, polar) * sstep(-0.35, 0.25, -dz + Math.abs(dx) * 0.55));
-    }
   });
   return g;
 }
@@ -845,110 +840,6 @@ const lockProf = (t) => (0.8 + 0.3 * Math.sin(Math.PI * Math.min(1, t * 1.6))) *
 // the neck under the skull, in head space
 const NAPE = { a: [0, -0.052, -0.004], b: [0, 0.085, -0.022], prof: [[0, 0.044], [0.2, 0.0515], [0.45, 0.0545], [0.7, 0.06], [1, 0.07]] };
 
-/** Where his hair ends: polar angle of the hairline by azimuth (forehead, over the ears, nape). */
-const tousledEdge = (az) => 0.98 + 1.22 * (1 - Math.cos(az)) / 2 - 0.22 * Math.sin(az) ** 2;
-
-/** His hair: tousled, short at the sides and back, a fringe swept across (the fringe sways). */
-function tousledHair(c) {
-  const hp = [], sway = [];
-  const hair = c.hair, hair2 = c.hair2 ?? c.hair, dark = c.hair3 ?? hair;
-  const polarMax = tousledEdge;
-  const rnd = seeded(1207);
-  const W = new THREE.Vector3(Math.sin(0.5) * Math.sin(Math.PI), Math.cos(0.5), Math.sin(0.5) * Math.cos(Math.PI)); // the crown's whorl
-  // the mass of the hair: a soft sculpted volume over the scalp, its surface carved into
-  // long overlapping clumps that flow from the whorl (a spiral at the crown) down to a tapered nape
-  const mass = hairCap(hair, polarMax, (az) => 0.013 - 0.002 * (1 - Math.cos(az)) / 2, { segA: 96, segV: 30, edge: 0.5 });
-  const _fd = new THREE.Vector3(), _fw = new THREE.Vector3();
-  shag(mass, {
-    amp: 0.0045, cell: 0.0125, stretch: 8, groove: dark, grooveK: 0.7, crown: hair2, crownK: 0.2, seed: 41,
-    flow: (p, out) => {
-      _fd.set(p.x, p.y - HEAD_CY, p.z).normalize();
-      out.copy(_fd).sub(W);
-      const nearW = Math.exp(-out.lengthSq() / 0.09);
-      out.normalize().lerp(_fw.crossVectors(W, _fd).normalize(), 0.75 * nearW);
-      out.y -= 0.6 * (1 - Math.max(0, _fd.y)) * sstep(0.2, -0.4, _fd.z);
-      return out.addScaledVector(_fd, -out.dot(_fd));
-    },
-  });
-  hp.push(mass);
-  // roots: an even spread (golden angle) over the scalp, crown first
-  const N = 500;
-  const d = new THREE.Vector3(), f = new THREE.Vector3(), sw = new THREE.Vector3();
-  const _t = new THREE.Color(), _t2 = new THREE.Color();
-  // a lock's tone: blended, never a patchwork of flat colours
-  const toneOf = (a, b) => { _t.set(hair).lerp(_t2.set(hair2), a * 0.55).lerp(_t2.set(dark), b * 0.5); return _t.getHex(); };
-  const lockAt = (polar, az, size, r, r2, r3, layer) => {
-    d.set(Math.sin(polar) * Math.sin(az), Math.cos(polar), Math.sin(polar) * Math.cos(az));
-    // away from the whorl, curling round it close by (a natural spiral at the crown)
-    f.copy(d).sub(W);
-    const nearW = Math.exp(-f.lengthSq() / 0.09);
-    if (f.lengthSq() < 1e-4) f.set(0, 0, 1);
-    f.normalize();
-    sw.crossVectors(W, d).normalize();
-    f.lerp(sw, 0.75 * nearW).normalize();
-    const frontK = sstep(0.2, 0.75, d.z) * sstep(-0.2, 0.5, d.y);
-    const backK = sstep(0.1, -0.5, d.z);
-    f.lerp(new THREE.Vector3(-0.75, -0.15, 0.65).normalize(), frontK * 0.75);
-    const side = 1 - sstep(0.35, 0.8, d.y);
-    const low = sstep(0.25, -0.3, d.y) * (1 - frontK);   // clipped closer toward the ears and the neck
-    const len = (0.05 + r * 0.03) * size * (1 - side * 0.3) * (1 + frontK * 0.1) * (1 - low * 0.62) * (1 - nearW * 0.2);
-    const pts = growLock(polar, az, f.toArray(), {
-      len, steps: 5, off: (0.0095 + r2 * 0.0035) * (1 - low * 0.72), offTip: (0.008 + r3 * 0.007 + frontK * 0.004) * (1 - low * 0.85) + 0.0006,
-      gravity: 0.35 + side * 0.5 + backK * 0.15, flick: (r > 0.86 ? 0.009 : 0.002) * (1 - side), twist: (r2 - 0.5) * (1.0 + backK * 0.5),
-    });
-    // many fine locks, each a flat bundle of strands that thins to nothing
-    const w0 = (0.013 + r3 * r3 * 0.014) * (0.75 + size * 0.35) * (1 - low * 0.45);
-    const tone = toneOf(r2, (1 - r3) * 0.8);
-    const g = detail(strand(pts, tone, { w: [w0, w0 * 0.55], th: [(0.0065 + r * 0.002) * (1 - low * 0.6), 0.003 * (1 - low * 0.6)], up: scalpUp, soft: 1.3, seg: 7, radial: 5, prof: lockProf, tip: hair2, tipFrom: 0.6 }), D.HAIR, 0.9, 0.35, 0.6);
-    (frontK > 0.35 && d.y > 0.35 ? sway : hp).push(g);
-  };
-  for (let i = 0; i < N; i++) {
-    const y = 1 - (i + 0.5) / N * 1.55;
-    const az = (i * 2.39996) % (Math.PI * 2);
-    const polar = Math.acos(THREE.MathUtils.clamp(y, -1, 1));
-    if (polar > polarMax(az) * (0.9 + 0.06 * Math.sin(i * 1.7))) continue;
-    const r = rnd(), r2 = rnd(), r3 = rnd();
-    lockAt(polar, az, 0.7 + r2 * 0.6, r, r2, r3, 0);
-  }
-  // single strands that never lie down: they catch the sun along his outline
-  for (let i = 0; i < 46; i++) {
-    const az = rnd() * Math.PI * 2, polar = 0.15 + rnd() * (polarMax(az) * 0.8), a = rnd() * 6.28;
-    const pts = growLock(polar, az, [Math.sin(a), -0.3, Math.cos(a)], { len: 0.035 + rnd() * 0.03, steps: 4, off: 0.011, offTip: 0.017 + rnd() * 0.012, gravity: 0.3, twist: (rnd() - 0.5) * 2 });
-    hp.push(detail(strand(pts, i % 2 ? hair : hair2, { w: [0.0014, 0.0005], th: [0.001, 0.0004], up: scalpUp, soft: 1.3, seg: 6, radial: 3 }), D.HAIR, 0.5, 0.1, 1));
-  }
-  // a few loose strands and a cowlick at the crown
-  for (let i = 0; i < 3; i++) {
-    const pts = growLock(0.42 + i * 0.06, Math.PI + (i - 1) * 0.5, [Math.sin(i * 1.7), 0.6, -0.7], { len: 0.04, steps: 4, off: 0.011, offTip: 0.02, flick: 0.006 });
-    sway.push(detail(strand(pts, i % 2 ? hair2 : hair, { w: [0.022, 0.005], th: [0.008, 0.003], up: scalpUp, soft: 1.3, seg: 7, radial: 6, prof: lockProf }), D.HAIR, 0.8, 1, 1));
-  }
-  // the nape: short hair running off the skull and down the back of the neck, thinning to
-  // nothing at an uneven, natural hairline (lowest just either side of the middle)
-  for (let i = 0; i < 200; i++) {
-    const q = (rnd() - 0.5) * 2, az = Math.PI + q * 1.15, sa = Math.sin(az), ca = Math.cos(az);
-    const row = rnd(), p0 = 1.62 + row * 0.5;
-    const s = hairPt(p0, az, 0.0045 * (1 - row * 0.6));
-    const yEnd = s.y - 0.03 - rnd() * 0.022, floor = -0.002 + 0.022 * q * q - 0.006 * Math.cos(q * 5) + rnd() * 0.012;
-    const y1 = Math.max(yEnd, floor);
-    if (s.y - y1 < 0.008) continue;
-    const on = (y, lift) => {   // the outer of the neck and the skull at this height
-      const cz = -0.018 + (0.075 - y) * 0.1, rn = 0.0555 + 0.004 * sstep(0.02, 0.07, y);
-      const pn = Math.min(Math.PI - 0.5, 1.571 + Math.asin(THREE.MathUtils.clamp((HEAD_CY - y) / 0.118, -1, 1)));
-      const h = hairPt(pn, az, 0), rs = Math.hypot(h.x, h.z), zn = cz + ca * rn;
-      const r = Math.max(rs * sstep(0.02, 0.05, y), Math.hypot(sa * rn, zn));
-      return new THREE.Vector3(sa * r, y, ca * r).addScaledVector(new THREE.Vector3(sa, 0, ca), lift);
-    };
-    const pts = [s, on((s.y * 2 + y1) / 3, 0.0022), on((s.y + y1 * 2) / 3, 0.0015), on(y1, 0.0002)];
-    const w0 = 0.006 + rnd() * 0.006;
-    hp.push(detail(strand(pts, row > 0.55 ? dark : hair, { w: [w0, w0 * 0.3], th: [0.0026, 0.0006], soft: 1.3, up: (p) => _hc.set(p.x, 0, p.z).normalize(), seg: 5, radial: 4, prof: lockProf }), D.HAIR, 0.9, 0.25, 0.4));
-  }
-  // sideburns, trimmed short at the nape
-  for (const sx of [1, -1]) {
-    const pts = [hairPt(1.32, sx * 1.42, 0.004), hairPt(1.52, sx * 1.4, 0.003), hairPt(1.68, sx * 1.36, 0.0015)];
-    hp.push(detail(strand(pts, dark, { w: [0.018, 0.009], th: [0.004, 0.002], up: scalpUp, soft: 1.3, seg: 5, radial: 6 }), D.HAIR, 0.8, 1, 1));
-  }
-  return { hp, sway, swayPivot: [0, 0.235, 0.03] };
-}
-
 /** A painter's cap over short hair (the window cleaner). */
 function capHair(c) {
   const hp = [];
@@ -1113,7 +1004,7 @@ function sneaker(sx, fx, gy, fz, c) {
 /**
  * Build a stylized person.
  * spec: { pose:'stand'|'sit', seatHeight, scale, colors:{skin, hair, top, top2, bottom, shoes, accent, accent2, iris, ...},
- *         hair:'tousled'|'bob'|'cap', outfit:'sweater'|'cardigan'|'overalls', sleeves:'rolled'|'long',
+ *         hair:'cap' (the cleaner's), figure:'her'|'him' (their own sculpting: herFigure.js), outfit:'sweater'|'overalls', sleeves:'rolled'|'long',
  *         watch, earrings, lashes }
  */
 export function createPerson(spec) { return runSync(createPersonSteps(spec)); }
@@ -1131,7 +1022,8 @@ export function* createPersonSteps(spec) {
 
   const sitting = spec.pose === 'sit';
   const her = spec.figure === 'her'; // sculpted on her own (herFigure.js)
-  const lidClose = her ? 0.78 : LID_CLOSE, shoulderX = her ? 0.135 : SHOULDER_X, shoulderY = her ? 0.368 : SHOULDER_Y;
+  const him = spec.figure === 'him', sculpted = her || him;
+  const lidClose = sculpted ? 0.78 : LID_CLOSE, shoulderX = her ? 0.135 : SHOULDER_X, shoulderY = her ? 0.368 : SHOULDER_Y;
   const hips = new THREE.Group();
   const hipsY = sitting ? 0.09 : 0.92;
   hips.position.set(0, hipsY, sitting ? -0.06 : 0);
@@ -1240,7 +1132,7 @@ export function* createPersonSteps(spec) {
   });
   torsoParts.push(spec.outfit === 'overalls' ? detail(torso, D.WEAVE, 0.5, 9, 6) : knit(torso, 7, 5, 0.9));
   // the neck: it widens into the shoulders below and into the skull above
-  const neck = plimb([0, 0.42, -0.012], [0, 0.548, -0.004], [[0, 0.078], [0.27, 0.066], [0.55, 0.0555], [0.85, 0.05], [1, 0.042]], c.skin, 24);
+  const neck = him ? plimb([0, 0.42, -0.012], [0, 0.475, -0.004], [[0, 0.075], [1, 0.05]], c.skin, 24) : plimb([0, 0.42, -0.012], [0, 0.548, -0.004], [[0, 0.078], [0.27, 0.066], [0.55, 0.0555], [0.85, 0.05], [1, 0.042]], c.skin, 24);
   paintFn(neck, (x, y, z, col) => { col.multiplyScalar(1 - 0.32 * sstep(0.515, 0.47, y)); });
   torsoParts.push(neck);
   yield;
@@ -1314,20 +1206,19 @@ export function* createPersonSteps(spec) {
 
   // ---- head
   const head = new THREE.Group();
-  head.position.set(0, her ? NECK_Y - 0.012 : NECK_Y, 0);
-  head.scale.setScalar(HEAD_SCALE);
+  head.position.set(0, her ? NECK_Y - 0.012 : him ? NECK_Y - 0.019 : NECK_Y, him ? 0.038 : 0); // his neck leans forward out of the collar
+  head.scale.setScalar(him ? 1.07 : HEAD_SCALE);
   head.rotation.order = 'YXZ';
   chest.add(head);
   let hp, H, eyeBits = null;
-  if (her) {
-    const h = yield* herHead(c);
+  if (sculpted) {
+    const h = yield* figureHead(c, spec.figure);
     hp = h.stat; H = h.hair; eyeBits = h.eyes;
   } else {
   hp = [yield* headSkin(c, spec)];
   // the top of the neck belongs to the head: it turns with the skull and slides in the collar
   const nape = plimb(NAPE.a, NAPE.b, NAPE.prof, c.skin, 28);
   paintFn(nape, (x, y, z, col) => {
-    if (spec.hair === 'tousled') mixTo(col, c.hair3 ?? c.hair, 0.8 * sstep(-0.012, 0.045, y + 0.006 * Math.sin(x * 160)) * sstep(0.01, -0.03, z));
     if (z > 0) col.multiplyScalar(1 - 0.2 * sstep(-0.03, 0.03, y));
   });
   hp.push(nape);
@@ -1339,10 +1230,10 @@ export function* createPersonSteps(spec) {
     hp.push(...(yield* faceParts(c, spec)));
   }
   yield;
-  H = spec.hair === 'cap' ? capHair(c) : spec.hair === 'tousled' ? tousledHair(c) : { hp: [], sway: [], swayPivot: [0, 0.2, 0] };
+  H = spec.hair === 'cap' ? capHair(c) : { hp: [], sway: [], swayPivot: [0, 0.2, 0] };
   }
   yield;
-  const neckMaterial = her ? makeSoftMaterial({ like: material }) : null; // her neck bends with the head's turn
+  const neckMaterial = sculpted ? makeSoftMaterial({ like: material }) : null; // the neck bends with the head's turn
   const headMesh = makeMesh(hp, neckMaterial ?? material, owner);
   yield;
   const hairMesh = H.hp.length ? makeMesh(H.hp, material, owner) : null;
@@ -1374,7 +1265,7 @@ export function* createPersonSteps(spec) {
     chest.add(shoulder);
     const sleeveKnit = spec.outfit === 'overalls' ? 0 : 0.85;
     const sleeve = (g, ru, rv) => (sleeveKnit ? knit(g, ru, rv, sleeveKnit) : detail(g, D.WEAVE, 0.5, ru, rv));
-    const K = spec.outfit === 'cardigan' ? 0.9 : 1;
+    const K = 1;
     const upper = [
       sleeve(ell([0.041 * K, 0.041 * K, 0.041 * K], c.top, [0, -0.002, 0], null, 22), 3, 1.5),          // inside the shoulder, whichever way the arm turns
       // deltoid, a soft taper, the cloth gathering in folds toward the elbow
@@ -1496,9 +1387,9 @@ export function* createPersonSteps(spec) {
 
   function lidPose() {
     const s = THREE.MathUtils.clamp(pose.smile, 0, 1);
-    const rest = Math.min(1, Math.max(0, pose.lids) + s * (her ? 0.12 : 0.32));
+    const rest = Math.min(1, Math.max(0, pose.lids) + s * (sculpted ? 0.12 : 0.32));
     eyes.rotation.x = lidClose * (rest + (1 - rest) * blinkAmt);
-    lowerLids.rotation.x = -(her ? 0.14 : 0.42) * s;
+    lowerLids.rotation.x = -(sculpted ? 0.14 : 0.42) * s;
   }
 
   function hairSpring(dt) {
@@ -1584,15 +1475,15 @@ export function* createPersonSteps(spec) {
 // ------------------------------------------------------------------ the cast
 export function createThrower() {
   const p = createPerson({
-    name: 'thrower', pose: 'stand', scale: 0.98, hair: 'tousled', outfit: 'sweater', sleeves: 'rolled',
+    name: 'thrower', figure: 'him', pose: 'stand', scale: 0.98, outfit: 'sweater', sleeves: 'rolled',
     watch: { strap: 0x6a4630, case: 0xc9a35c, dial: 0xf4ecda },
     elbowPatch: 0x8c6b52,
     colors: {
-      skin: 0xe6bfa2, skin2: 0xdcae92, skin3: 0xcb947c, hair: 0x382b24, hair2: 0x51433a, hair3: 0x231b17,
-      brow: 0x45301f, iris: 0x5a3c26, iris2: 0xa07a4a, lash: 0x4a3024, lips: 0xc27a6a, lipLine: 0x8e4a3e,
+      skin: 0xc3a288, skin2: 0xb8947a, skin3: 0xa0745e, hair: 0x382b24, hair2: 0x51433a, hair3: 0x231b17,
+      brow: 0x45301f, iris: 0x5a3c26, iris2: 0xa07a4a, lash: 0x4a3024, lips: 0xa9705e, lipLine: 0x7a4a3e,
       top: 0xe9dcc4, top2: 0x8fa5bd, top3: 0xdccdb2,
       bottom: 0x3d4660, bottom2: 0x4d5775, bottom3: 0x343c54, socks: 0xd9a441,
-      shoes: 0x7a5a44, shoes2: 0x5a4034, sole: 0xe6d8bd, laces: 0xeadfca, blush: 0xec9c8a,
+      shoes: 0x7a5a44, shoes2: 0x5a4034, sole: 0xe6d8bd, laces: 0xeadfca, blush: 0xc4806a,
     },
   });
   return p;
@@ -1603,13 +1494,13 @@ export function* createHerSteps(seatHeight = 0.45) {
   return yield* createPersonSteps({
     name: 'her', figure: 'her', pose: 'sit', seatHeight, scale: 0.95,
     colors: {
-      skin: 0xdcb299, skin2: 0xd2a289, skin3: 0xb87a64, blush: 0xc9766a, nail: 0xe2b3a4,
+      freckles: 0.8, skin: 0xdcb299, skin2: 0xd2a289, skin3: 0xb87a64, blush: 0xc9766a, nail: 0xe2b3a4,
       lips: 0xb0685f, lipLine: 0x7a4440, brow: 0x553f30, lash: 0x1d1412, iris: 0x4d4a34, iris2: 0x8a7c4e,
       hair: 0x47372c, hair2: 0x75604e, hair3: 0x292019, gold: 0xc9a25c,
       top: 0xa88c83, top3: 0x9c7f77,                    // a dusty-rose jumper
       accent: 0x9d8864,                                 // a soft ochre scarf
       bottom: 0x3d443a, legs: 0x26252a,                 // deep moss wool, dark tights
-      shoes: 0x35261f, sole: 0x1c1512,
+      shoes: 0x1f1b1a, sole: 0x1c1512,
     },
   });
 }
