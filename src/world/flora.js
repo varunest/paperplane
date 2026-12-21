@@ -334,9 +334,11 @@ function broadleaf(P, t, sp, pal, r, K, q) {
         const g = 1 - 1.03 / e;
         from[0] -= (from[0] + d[0] * len - x) * g; from[1] -= (from[1] + d[1] * len - c.cy) * g; from[2] -= (from[2] + d[2] * len - z) * g;
       }
-      // nor its corners over the tree's height
+      // nor its corners over the tree's height or out past its reach
       const over = from[1] + d[1] * len + hw * Math.sqrt(Math.max(0, 1 - d[1] * d[1])) - (y + t.h * 1.04);
       if (over > 0) from[1] -= over;
+      const tx = from[0] + d[0] * len - x, tz = from[2] + d[2] * len - z, reach = Math.hypot(tx, tz), wide = reach + hw * 0.7 - R * 1.22;
+      if (wide > 0 && reach > 0.1) { from[0] -= (tx / reach) * wide; from[2] -= (tz / reach) * wide; }
       const v = lit * (0.88 + 0.26 * r()) * (1 + 0.3 * d[1]);
       const tone = pal.leaf[Math.floor(r() * 3)];
       const col = mixRGB(base, tone, 0.6);
@@ -380,7 +382,7 @@ function conifer(P, t, pal, r, K, q) {
     rot += GOLDEN;
     for (let s = 0; s < m; s++) {
       const a = rot + (s / m) * Math.PI * 2 + (r() - 0.5) * 0.45, ca = Math.cos(a), sa = Math.sin(a);
-      const L = rr * (0.84 + r() * 0.28);
+      const L = Math.min(rr * (0.84 + r() * 0.28), R * 1.18);
       // young top boughs reach up, old low ones sag
       const el = -0.45 + 0.95 * f * f + (r() - 0.5) * 0.3;
       const d = [ca * Math.cos(el), Math.sin(el), sa * Math.cos(el)];
