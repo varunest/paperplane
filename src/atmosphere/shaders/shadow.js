@@ -23,8 +23,9 @@ float atmoFarShadow( float phi, float lift ) {
   if ( inside <= 0.0 || c.z > 1.0 ) return 0.75;
   vec2 r = directionalLightShadows[ 1 ].shadowRadius / directionalLightShadows[ 1 ].shadowMapSize;
   float s = texture( directionalShadowMap[ 1 ], c );
-  // one tap already blends four 33 cm texels: only an edge is worth more
-  if ( s <= 0.0 || s >= 1.0 || atmoCheap > 1.5 ) return mix( 0.75, s, inside );
+  // One tap already blends four 33 cm texels. Far off only an edge is worth more; within
+  // 80 m those texels would show as stairs beside the edge, so there it is always four.
+  if ( gl_FragCoord.w < 0.0125 && ( atmoCheap > 1.5 || s <= 0.0 || s >= 1.0 ) ) return mix( 0.75, s, inside );
   s = 0.0;
   for ( int i = 0; i < 4; i ++ ) s += texture( directionalShadowMap[ 1 ], vec3( c.xy + vogelDiskSample( i, 4, phi ) * r, c.z ) );
   return mix( 0.75, s * 0.25, inside );

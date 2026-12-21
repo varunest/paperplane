@@ -156,7 +156,7 @@ export function createPost(renderer, scene, camera, { makeComposer = defaultComp
       composer.render(dt);
     },
     /**
-     * 2 = full; 1 = no occlusion pass, smaller bloom, pixel ratio up to 1.5;
+     * 2 = full; 1 = no occlusion pass, smaller bloom, pixel ratio up to 1.3;
      * 0 = pixel ratio 1 (0.85 on a 1x screen). renderScale (0.75) is the last resort below 0.
      */
     setQuality(newLevel, renderScale = 1) {
@@ -164,7 +164,7 @@ export function createPost(renderer, scene, camera, { makeComposer = defaultComp
       scale = renderScale;
       final.ao = level >= 2;
       bloom.setScale(level >= 2 ? 0.5 : 0.3);
-      maxPr = level >= 2 ? MAX_PIXEL_RATIO : level === 1 ? 1.5 : 1;
+      maxPr = level >= 2 ? MAX_PIXEL_RATIO : level === 1 ? 1.3 : 1;
       resize(cssW, cssH);
     },
   };
