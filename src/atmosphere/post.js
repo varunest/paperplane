@@ -8,7 +8,10 @@ import { SoftBloomPass } from './bloom.js';
 import { createScreenLight } from './screenLight.js';
 import { finalVertex, finalFragment } from './shaders/final.js';
 
-const MAX_PIXEL_RATIO = 2;
+// Every pixel past ~1.75 per css px costs as much as the first ones and is close to
+// invisible: 2 -> 1.75 is a quarter of the work. The canvas (main.js) stays at
+// the screen's own ratio, so the tone mapping and the grain are still native.
+const MAX_PIXEL_RATIO = 1.75;
 
 class FinalPass extends Pass {
   constructor(camera, bloom) {
@@ -19,6 +22,7 @@ class FinalPass extends Pass {
     this.bloom = bloom;
     this.light = createScreenLight();
     this.ao = true;
+    this.dense = false; // a retina-like frame, see screenLight.js
     this.uniforms = {
       tDiffuse: { value: null },
       tBloom: { value: null },
@@ -49,7 +53,7 @@ class FinalPass extends Pass {
 
   setSize(w, h) {
     this.uniforms.uResolution.value.set(Math.max(1, w), Math.max(1, h));
-    this.light.setSize(w, h);
+    this.light.setSize(w, h, this.dense);
     this.uniforms.uAOTexel.value.set(1 / this.light.aoSize.x, 1 / this.light.aoSize.y);
   }
 
@@ -130,11 +134,15 @@ export function createPost(renderer, scene, camera, { makeComposer = defaultComp
 
   function resize(w, h) {
     cssW = w; cssH = h;
-    const pr = Math.min(renderer.getPixelRatio?.() ?? 1, maxPr) * scale;
+    const own = renderer.getPixelRatio?.() ?? 1;
+    // a plain 1x screen has no density to give up: level 0 goes a little under it
+    const soft = level === 0 && own < 1.5 ? 0.85 : 1;
+    const pr = Math.min(own * soft, maxPr) * scale;
     const samples = msaaSamples(level, pr);
     for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
       if (rt && rt.samples !== samples) { rt.samples = samples; rt.dispose(); }
     }
+    final.dense = pr >= 1.5;
     composer.setPixelRatio(pr);
     composer.setSize(w, h); // sizes every pass too
     final.setSize(w * pr, h * pr);
@@ -148,15 +156,15 @@ export function createPost(renderer, scene, camera, { makeComposer = defaultComp
       composer.render(dt);
     },
     /**
-     * 2 = full; 1 = no occlusion pass, smaller bloom, pixel ratio up to 1.5;
-     * 0 = pixel ratio 1. renderScale (0.75) is the last resort below 0.
+     * 2 = full; 1 = no occlusion pass, smaller bloom, pixel ratio up to 1.3;
+     * 0 = pixel ratio 1 (0.85 on a 1x screen). renderScale (0.75) is the last resort below 0.
      */
     setQuality(newLevel, renderScale = 1) {
       level = newLevel;
       scale = renderScale;
       final.ao = level >= 2;
       bloom.setScale(level >= 2 ? 0.5 : 0.3);
-      maxPr = level >= 2 ? MAX_PIXEL_RATIO : level === 1 ? 1.5 : 1;
+      maxPr = level >= 2 ? MAX_PIXEL_RATIO : level === 1 ? 1.3 : 1;
       resize(cssW, cssH);
     },
   };

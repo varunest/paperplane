@@ -33,7 +33,8 @@ vec3 atmoAir(vec3 dir, vec3 sunDir, vec3 toward, vec3 away) {
 export const SCATTER_GLSL = /* glsl */`
 vec3 atmoSunScatter(vec3 viewDir, vec3 sunDir, vec3 sunCol) {
   float s = max(dot(viewDir, sunDir), 0.0);
-  return sunCol * (0.26 * pow(s, 6.0) + 0.6 * pow(s, 40.0));
+  float s2 = s * s, s4 = s2 * s2, s8 = s4 * s4, s32 = s8 * s8 * s8 * s8;
+  return sunCol * (0.26 * s4 * s2 + 0.6 * s32 * s8);
 }
 `;
 
@@ -47,6 +48,7 @@ vec3 atmoHerGlow(vec3 viewDir, vec3 herDir, vec3 herCol) {
   float l = length(viewDir.xz);
   if (l < 1e-4) return vec3(0.0);
   float c = max(dot(viewDir.xz / l, herDir.xz), 0.0);
+  if (c < 0.7) return vec3(0.0); // 0.7^22: nothing left of it
   float el = viewDir.y - herDir.y;
   // soft upward falloff (a light dome), quicker below the horizon line
   float band = exp(-max(el, 0.0) * 14.0) * exp(min(el, 0.0) * 30.0);

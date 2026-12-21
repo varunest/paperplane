@@ -8,7 +8,7 @@
 //        (p: palette progress 0..1; the world streams around `focus` ?? look)
 //   '{"name":"w","launch":2.5}'                           the launch cinematic, 2.5 s in
 //   "quality":0|1|2 renders at that quality tier
-//   --jobs=3 pages at a time; CHROMIUM=/path/to/chrome to use another browser
+//   --dpr=2 a retina screen; --jobs=3 pages at a time; CHROMIUM=/path/to/chrome to use another browser
 //   add "seq":4,"every":0.25 for several stills over time (name-0, name-1, ...)
 // The page clock is stepped by hand (1/30 s a frame) and only the stills are rendered,
 // so it works on machines without a GPU.
@@ -60,7 +60,7 @@ const initClock = () => {
 
 async function shoot(job) {
   const t0 = Date.now();
-  const page = await browser.newPage({ viewport: { width: W, height: H } });
+  const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: Number(opt('dpr', 1)) });
   page.on('console', (m) => { if ((m.type() === 'error' || m.type() === 'warning') && !m.text().includes('GPU stall')) console.log(`[${job.name}]`, m.text().slice(0, 1500)); });
   page.on('pageerror', (e) => console.log(`[${job.name}] pageerror`, e.message));
   await page.addInitScript(initClock);

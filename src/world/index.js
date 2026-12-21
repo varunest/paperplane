@@ -28,6 +28,7 @@ import { RIVER, BRIDGE, deckHeight } from './districts.js';
 import { TILE_X, TILE_Z, Z0, PX, tileRect, blockOf } from './grid.js';
 import { createMaterials } from './materials.js';
 import { Geo } from './builder.js';
+import { TileGeo, castLarge } from './tileGeo.js';
 import { buildBuildingSteps } from './buildings.js';
 import { buildPropsSteps, PoolGeo, tree } from './props.js';
 import { buildTileGroundSteps } from './ground.js';
@@ -69,7 +70,8 @@ function propsView(data) {
  */
 export function* tileBuildSteps(data, mats, lod = 0) {
   const F = new Geo({ facade: true });
-  const P = new Geo({ emit: true });
+  const R = data.rect ?? tileRect(data.I, data.J);
+  const P = new TileGeo(lod === 0 ? { x: (R.x0 + R.x1) / 2, z: (R.z0 + R.z1) / 2 } : null);
   const C = new Geo({ sway: true });
   const W = new Geo();
   const pools = new PoolGeo();
@@ -98,17 +100,25 @@ export function* tileBuildSteps(data, mats, lod = 0) {
   if (data.home && lod <= 1 && data.buildings.some((b) => b.landmark === 'apartment')) { buildApartmentDetails(P, C, F); yield; }
   const out = [];
   const add = (geo, mat, name, shadows) => {
-    if (geo.isEmpty()) return;
-    const m = new Mesh(geo.toGeometry(), mat);
+    if (geo.isEmpty?.()) return null;
+    const g = geo.toGeometry?.() ?? geo;
+    const m = mat === mats.facade && mats.facadeMesh ? mats.facadeMesh(g) : new Mesh(g, mat);
     m.name = `tile${data.I}_${data.J}-${name}`;
     m.castShadow = shadows;
     m.receiveShadow = lod < 2;
     m.matrixAutoUpdate = false;
     m.updateMatrix();
     out.push(m);
+    return m;
   };
   add(F, mats.facade, 'facades', lod < 2); yield;
-  add(P, mats.props, 'props', lod < 2); yield;
+  let solid = 0, cut = 0;
+  for (const { geometry, leaf } of yield* P.finish()) {
+    const m = leaf ? add(geometry, mats.foliage, `foliage${cut++ || ''}`, true) : add(geometry, mats.props, `props${solid++ || ''}`, true);
+    castLarge(m);
+    if (leaf) m.customDepthMaterial = mats.leafDepth;
+  }
+  yield;
   add(C, mats.cloth, 'cloth', true);
   add(W, mats.water, 'water', false);
   if (!pools.isEmpty()) {

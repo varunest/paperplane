@@ -7,6 +7,7 @@ import { paletteAt } from '../src/core/palette.js';
 import { createAtmosphere } from '../src/atmosphere/index.js';
 import { createMaterials } from '../src/world/materials.js';
 import { Geo, lin } from '../src/world/builder.js';
+import { TileGeo } from '../src/world/tileGeo.js';
 import { buildBuilding, MATERIALS, ROOF_KINDS } from '../src/world/buildings.js';
 import { tree, PoolGeo } from '../src/world/props.js';
 import { STREET_PROP_KINDS, buildStreetProp } from '../src/world/streetProps.js';
@@ -29,7 +30,7 @@ scene.add(group);
 const mats = createMaterials();
 
 // ---- a street along Z at x = 0 (carriageway 7.5 m, sidewalks to 12 m)
-const F = new Geo({ facade: true }), P = new Geo({ emit: true }), C = new Geo({ sway: true }), pools = new PoolGeo();
+const F = new Geo({ facade: true }), P = new TileGeo(), C = new Geo({ sway: true }), pools = new PoolGeo();
 P.color(lin(0x55514f)); P.quad([-7.5, 0, 40], [7.5, 0, 40], [7.5, 0, -420], [-7.5, 0, -420], [0, 1, 0]);
 for (const s of [-1, 1]) {
   P.color(lin(0xb8ab9a)); P.quad([s * 7.5, 0.12, 40], [s * 40, 0.12, 40], [s * 40, 0.12, -420], [s * 7.5, 0.12, -420], [0, 1, 0]);
@@ -87,7 +88,16 @@ const add = (geo, mat, name, shadow = true) => {
   group.add(m);
 };
 add(F, mats.facade, 'scratch-facades');
-add(P, mats.props, 'scratch-props');
+for (let it = P.finish(), r = it.next(); ; r = it.next()) {
+  if (!r.done) continue;
+  for (const { geometry, leaf } of r.value) {
+    const m = new THREE.Mesh(geometry, leaf ? mats.foliage : mats.props);
+    m.castShadow = m.receiveShadow = true;
+    if (leaf) m.customDepthMaterial = mats.leafDepth;
+    group.add(m);
+  }
+  break;
+}
 add(C, mats.cloth, 'scratch-cloth');
 if (!pools.isEmpty()) { const m = new THREE.Mesh(pools.toGeometry(), mats.pools); m.renderOrder = 2; group.add(m); }
 

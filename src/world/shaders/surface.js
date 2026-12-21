@@ -45,6 +45,7 @@ float sFade(float fp, float size) { return 1.0 - smoothstep(size * 0.3, size, fp
 void sLeaves(vec2 p, float density, float fp, inout vec3 col, inout float h) {
   if (density < 0.01) return;
   float k = sFade(fp, 0.07);
+  if (k <= 0.0) { col = mix(col, vec3(0.2, 0.135, 0.045), density * 0.18); return; } // a tint from afar
   vec4 r = sHash(floor(p / 0.16));
   vec2 d = (fract(p / 0.16) - 0.5 - (r.xy - 0.5) * 0.4) * 0.16;
   float a = r.z * 6.283;
@@ -71,9 +72,11 @@ void ppSurface(inout vec3 col, inout float rough) {
     rough = clamp(rough + (n.g - 0.5) * 0.16, 0.0, 1.0);
     return;
   }
+  // (the broad ones bring their own mip: between the pixel's long and short side)
+  float lod = 8.0 + log2(fp) * 0.6 + log2(min(fw.x, fw.y)) * 0.4;
   vec4 nA = texture2D(tNoise, p * 0.83);                                          // grit, 1.2 m a tile
-  vec4 nB = texture2D(tNoise, mat2(0.8, 0.6, -0.6, 0.8) * p * 0.171 + 0.31);      // patches, 6 m
-  vec4 nC = texture2D(tNoise, mat2(0.92, -0.39, 0.39, 0.92) * p * 0.0231 + 0.67); // broad drift, 43 m
+  vec4 nB = textureLod(tNoise, mat2(0.8, 0.6, -0.6, 0.8) * p * 0.171 + 0.31, lod - 2.55);     // patches, 6 m
+  vec4 nC = textureLod(tNoise, mat2(0.92, -0.39, 0.39, 0.92) * p * 0.0231 + 0.67, lod - 5.4); // broad drift, 43 m
   float axis = floor(vSurf.y + 0.5);
   float hgt = 0.0;
 
@@ -113,9 +116,11 @@ void ppSurface(inout vec3 col, inout float rough) {
       col *= 0.88 + 0.24 * nA.r;
       col = mix(col, col * vec3(1.05, 0.98, 0.88), id.w);
       // old chewing gum, trodden flat
-      vec4 gm = sHash(floor(p / 0.43) + 11.0);
-      vec2 gd = (fract(p / 0.43) - 0.25 - 0.5 * gm.xy) * 0.43;
-      col *= 1.0 - 0.38 * step(0.8, gm.z) * (1.0 - smoothstep(0.012, 0.02 + fp, length(gd))) * sFade(fp, 0.05);
+      if (fp < 0.05) {
+        vec4 gm = sHash(floor(p / 0.43) + 11.0);
+        vec2 gd = (fract(p / 0.43) - 0.25 - 0.5 * gm.xy) * 0.43;
+        col *= 1.0 - 0.38 * step(0.8, gm.z) * (1.0 - smoothstep(0.012, 0.02 + fp, length(gd))) * sFade(fp, 0.05);
+      }
       col *= 1.0 - 0.5 * joint;
       float damp = smoothstep(0.8, 1.7, broad);
       col *= 1.0 - 0.34 * damp;
@@ -482,10 +487,25 @@ if (vEmit.a > 2.5) {
 /**
  * Adds the surfaces to the props material (call it last in onBeforeCompile: it
  * hooks shader chunks the foliage and walker code left in place).
- * Expects vPW, vNW (world position and normal), ppFol, uSky, uSkyTop.
+ * Expects vPW, vNW (world position and normal), uSky, uSkyTop.
+ * cut: the foliage program. Nothing in it has a surface kind: it gets the plain
+ * handling (on bark) and the fountain's veil, and stays short.
  */
-export function installSurface(sh, U) {
+export function installSurface(sh, U, cut = false) {
   sh.uniforms.tNoise = { value: noiseTexture() };
+  if (cut) {
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', 'uniform sampler2D tNoise;\nconst float sGlass = 1.0;\nvoid main() {')
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+if (ppFol < 0.5) {
+  vec3 sAn = abs(vNW);
+  vec4 n = texture2D(tNoise, (sAn.y > 0.6 ? vPW.xz : (sAn.x > sAn.z ? vPW.zy : vPW.xy)) * 0.31);
+  diffuseColor.rgb *= 0.93 + 0.14 * n.r;
+  roughnessFactor = clamp(roughnessFactor + (n.g - 0.5) * 0.16, 0.0, 1.0);
+}
+${SHEET}`);
+    return;
+  }
   sh.uniforms.uGlow = U.uGlow;
   sh.vertexShader = sh.vertexShader
     .replace('#include <common>', '#include <common>\nattribute vec4 aSurf; // what it is made of: see shaders/surface.js\nvarying vec4 vSurf;')
@@ -493,12 +513,11 @@ export function installSurface(sh, U) {
   sh.fragmentShader = sh.fragmentShader
     .replace('void main() {', `${pars()}\nvoid main() {`)
     .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-if (ppFol < 0.5) ppSurface(diffuseColor.rgb, roughnessFactor);
-${SHEET}`)
+ppSurface(diffuseColor.rgb, roughnessFactor);`)
     .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
 metalnessFactor = max(metalnessFactor, sMetal);`)
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-if (vSurf.x > 0.5 && ppFol < 0.5) {
+if (vSurf.x > 0.5) {
   normal = sPerturb(normal, dFdx(sBump), dFdy(sBump));
 #if NUM_DIR_LIGHTS > 0
   // blades of grass stand up: they face a low sun that only skims the ground

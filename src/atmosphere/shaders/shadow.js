@@ -5,6 +5,11 @@
 //     the surface is filtered wide, contact shadows stay crisp;
 //   * the near box fades into the far map instead of cutting off;
 //   * beyond both, the streets are assumed to be mostly in shade.
+// It is the most expensive light in every pixel, so taps are spent where they show:
+// a surface turned from the sun (most of what we see: the sun is ahead) takes none
+// (ATMO_LAMBERT materials: plain diffuse, nothing shines through them), full light
+// and full shade take a few, and only a penumbra near the camera takes them all.
+// atmoCheap (fog.js; 0 full, 1 reduced, 2 minimal) thins them out on slow devices.
 import { ShaderChunk } from 'three';
 
 const SUN_SHADOW_GLSL = /* glsl */`
@@ -17,7 +22,11 @@ float atmoFarShadow( float phi, float lift ) {
   float inside = 1.0 - smoothstep( 0.46, 0.5, max( e.x, e.y ) );
   if ( inside <= 0.0 || c.z > 1.0 ) return 0.75;
   vec2 r = directionalLightShadows[ 1 ].shadowRadius / directionalLightShadows[ 1 ].shadowMapSize;
-  float s = 0.0;
+  float s = texture( directionalShadowMap[ 1 ], c );
+  // One tap already blends four 33 cm texels. Far off only an edge is worth more; within
+  // 80 m those texels would show as stairs beside the edge, so there it is always four.
+  if ( gl_FragCoord.w < 0.0125 && ( atmoCheap > 1.5 || s <= 0.0 || s >= 1.0 ) ) return mix( 0.75, s, inside );
+  s = 0.0;
   for ( int i = 0; i < 4; i ++ ) s += texture( directionalShadowMap[ 1 ], vec3( c.xy + vogelDiskSample( i, 4, phi ) * r, c.z ) );
   return mix( 0.75, s * 0.25, inside );
 }
@@ -34,20 +43,23 @@ float atmoSunShadow() {
   // how much of the occlusion comes from things more than a few metres away?
   float near = 0.0, high = 0.0;
   vec2 wide = texel * directionalLightShadows[ 0 ].shadowRadius;
-  for ( int i = 0; i < 3; i ++ ) {
-    vec2 o = c.xy + vogelDiskSample( i, 3, phi ) * wide;
-    near += texture( directionalShadowMap[ 0 ], vec3( o, c.z - 0.004 ) );
-    high += texture( directionalShadowMap[ 0 ], vec3( o, c.z - 0.03 ) );
-  }
+  bool blur = atmoCheap < 1.5;
+  if ( blur ) for ( int i = 0; i < 3; i ++ ) near += texture( directionalShadowMap[ 0 ], vec3( c.xy + vogelDiskSample( i, 3, phi ) * wide, c.z - 0.004 ) );
   float s;
-  if ( near > 2.999 || near < 0.001 ) {
+  if ( ! blur || near > 2.999 || near < 0.001 ) {
     s = texture( directionalShadowMap[ 0 ], c ); // open ground, a tight contact shadow, or full shade
   } else {
+    for ( int i = 0; i < 3; i ++ ) high += texture( directionalShadowMap[ 0 ], vec3( c.xy + vogelDiskSample( i, 3, phi ) * wide, c.z - 0.03 ) );
     float k = ( 3.0 - high ) / max( 3.0 - near, 0.01 );
     vec2 r = mix( texel * 1.2, wide, clamp( k, 0.0, 1.0 ) );
+    // beyond 60 m the penumbra is a few pixels wide
+    int n = atmoCheap > 0.5 || gl_FragCoord.w < 0.0167 ? 5 : 12;
     s = 0.0;
-    for ( int i = 0; i < 12; i ++ ) s += texture( directionalShadowMap[ 0 ], vec3( c.xy + vogelDiskSample( i, 12, phi ) * r, c.z ) );
-    s /= 12.0;
+    for ( int i = 0; i < 12; i ++ ) {
+      if ( i >= n ) break;
+      s += texture( directionalShadowMap[ 0 ], vec3( c.xy + vogelDiskSample( i, n, phi ) * r, c.z ) );
+    }
+    s /= float( n );
   }
   // towers farther toward the sun than the near box reaches
   if ( s > 0.0 ) s = min( s, max( atmoFarShadow( phi, 0.2 ), away ) );
@@ -66,8 +78,14 @@ export function installSunShadow() {
 #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1 && defined( SHADOWMAP_TYPE_PCF )
   directionalLight = directionalLights[ 0 ];
   getDirectionalLightInfo( directionalLight, directLight );
-  directLight.color *= ( directLight.visible && receiveShadow ) ? atmoSunShadow() : 1.0;
-  RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+#ifdef ATMO_LAMBERT
+  if ( dot( geometryNormal, directLight.direction ) > 0.0 )
+#endif
+  {
+    float atmoLit = ( directLight.visible && receiveShadow ) ? atmoSunShadow() : 1.0;
+    directLight.color *= atmoLit;
+    if ( atmoLit > 0.0 ) RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+  }
 #else
 ${loop}
 #endif

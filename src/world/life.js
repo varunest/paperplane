@@ -186,6 +186,13 @@ function instanced(geo, mat, n, name, shadows = false) {
   m.instanceMatrix.setUsage(DynamicDrawUsage);
   m.frustumCulled = false;
   m.castShadow = shadows;
+  if (shadows) {
+    // The sun's far map is a still picture, redrawn every few seconds (lights.js): what moves
+    // would leave its shadow behind in it. Out there the soft decals ground them instead.
+    let all = n;
+    m.onBeforeShadow = (r, o, c, shadowCamera) => { all = m.count; if (shadowCamera.right > 200) m.count = 0; };
+    m.onAfterShadow = () => { m.count = all; };
+  }
   m.receiveShadow = shadows;
   m.name = name;
   for (let i = 0; i < n; i++) m.setMatrixAt(i, HIDE);
@@ -198,7 +205,7 @@ function gatherAnchors(group, x, z, range, out) {
   group.traverse((o) => {
     const A = o.geometry?.userData?.anchors;
     if (!A) return;
-    const bs = o.geometry.boundingSphere;
+    const bs = o.geometry.userData.anchorSphere ?? o.geometry.boundingSphere;
     if (bs && Math.hypot(bs.center.x - x, bs.center.z - z) > range + bs.radius) return;
     for (const k in out) if (A[k]) for (const a of A[k]) out[k].push(a);
   });

@@ -27,7 +27,7 @@ import * as THREE from 'three';
 import { pathFrame } from '../core/path.js';
 import { HER_DISTANCE } from '../core/config.js';
 import { noiseTexture } from '../core/noiseTex.js';
-import { fogUniforms } from '../atmosphere/fog.js';
+import { fogUniforms, atmoEco } from '../atmosphere/fog.js';
 import {
   DEFAULT_UPDRAFT_HEIGHT, STREAM_PUSH, CROSS_PUSH, THERMAL_LIFT, VENTURI, VENTURI_NARROW,
   DOWNDRAFT_SINK, thermalFade,
@@ -41,6 +41,8 @@ const MOTES = { stream: 7.0, cross: 300, thermal: 210, downdraft: 80 };
 const WISPS = { stream: 0.85, cross: 12, thermal: 12, downdraft: 6 };
 const LEAVES = { stream: 0.85, cross: 20, thermal: 18, downdraft: 26 };
 const MAX_FLAGS = 48;
+const AIRY = [1, 0.7, 0.5];       // share of motes and mist at quality 2, 1, 0
+const SEEN = 310;                // m: the shaders draw nothing farther than 285 m from the eye
 const BUILD_MS = 1.5;            // per-frame budget for building new source visuals (time-sliced)
 
 function hash(n) {
@@ -218,17 +220,19 @@ function makeSwarm(base, withTint) {
   alloc(64);
   return {
     geo,
-    fill(items, field) {
+    /** share: how many of each source's particles (they are in random order: fewer is just thinner). */
+    fill(items, field, share = 1) {
+      const some = (it) => Math.max(1, Math.round((it[field].length / 4) * share));
       let n = 0;
-      for (const it of items) n += it[field].length / 4;
+      for (const it of items) n += some(it);
       alloc(n);
       const { aHead, aRnd, aTint } = geo.attributes;
       let i = 0;
       for (const it of items) {
-        const m = it[field].length / 4;
-        aRnd.array.set(it[field], i * 4);
+        const m = some(it);
+        aRnd.array.set(share < 1 ? it[field].subarray(0, m * 4) : it[field], i * 4);
         aHead.array.fill(it.head, i, i + m);
-        if (aTint) aTint.array.set(it.tints, i * 4);
+        if (aTint) aTint.array.set(share < 1 ? it.tints.subarray(0, m * 4) : it.tints, i * 4);
         i += m;
       }
       aHead.needsUpdate = aRnd.needsUpdate = true;
@@ -282,7 +286,10 @@ export function createWindVisuals(scene) {
   });
 
   const quad = new THREE.PlaneGeometry(2, 2);
-  const motes = makeSwarm(quad), wisps = makeSwarm(quad), leaves = makeSwarm(sheetGrid(2, 6), true);
+  // a puff has faded to nothing at 0.88 of its radius: an octagon round that covers a
+  // third less of the screen than a square, and mist is the frame's largest overdraw
+  const puff = new THREE.CircleGeometry(0.88 / Math.cos(Math.PI / 8), 8, Math.PI / 8);
+  const motes = makeSwarm(quad), wisps = makeSwarm(puff), leaves = makeSwarm(sheetGrid(2, 6), true);
   const add = (geo, mat, name, order) => {
     const m = new THREE.Mesh(geo, mat);
     m.name = name; m.frustumCulled = false; m.renderOrder = order; m.matrixAutoUpdate = false;
@@ -346,6 +353,31 @@ export function createWindVisuals(scene) {
     };
   }
 
+  // Only the sources in sight are handed to the GPU: every particle of the others would be
+  // worked out just to be thrown away. Looked at again every 12 m of flight.
+  let all = [], inSight = '', thinned = 0;
+  const lookedFrom = new THREE.Vector3(1e9, 0, 0);
+  const reach = (it, x, z) => {
+    const { w } = it;
+    if (it.type !== 'stream') return Math.hypot(w.center.x - x, w.center.z - z) - Math.max(it.along ?? 0, it.across ?? 0);
+    let d = Infinity;
+    for (let i = HEAD_TEXELS * 4; i < it.data.length; i += 4) d = Math.min(d, Math.hypot(it.data[i] - x, it.data[i + 2] - z));
+    return d;
+  };
+  function fillSwarms(at, force) {
+    const eco = atmoEco.value.x; // slow devices get thinner air
+    if (!force && eco === thinned && (!at || at.distanceToSquared(lookedFrom) < 144)) return;
+    if (at) lookedFrom.copy(at); else lookedFrom.set(1e9, 0, 0);
+    const seen = at ? all.filter((it) => reach(it, at.x, at.z) < SEEN) : all;
+    const key = eco + ':' + seen.map((it) => it.head).join();
+    thinned = eco;
+    if (!force && key === inSight) return;
+    inSight = key;
+    motes.fill(seen, 'motes', AIRY[eco]);
+    wisps.fill(seen, 'wisps', AIRY[eco]);
+    leaves.fill(seen, 'leaves');
+  }
+
   function rebuild(items, world) {
     let texels = 0;
     for (const it of items) { it.head = texels; texels += it.data.length / 4; }
@@ -357,9 +389,8 @@ export function createWindVisuals(scene) {
     const tex = air.uPath.value;
     for (const it of items) tex.image.data.set(it.data, it.head * 4);
     tex.needsUpdate = true;
-    motes.fill(items, 'motes');
-    wisps.fill(items, 'wisps');
-    leaves.fill(items, 'leaves');
+    all = items;
+    fillSwarms(eye, true);
     hangFlags(items, world);
   }
 
@@ -402,6 +433,7 @@ export function createWindVisuals(scene) {
   // Builds new source visuals within BUILD_MS per frame; the previous set stays on
   // screen until the whole new one is ready, then one cheap copy swaps it.
   let pending = false;
+  let eye = null; // where the plane is, once it flies
   function refresh(list, world) {
     const keys = [];
     for (const w of list) {
@@ -439,12 +471,14 @@ export function createWindVisuals(scene) {
     update(dt, palette, sources, world, ctx) {
       time += dt || 0;
       const list = Array.isArray(sources) ? sources : [];
+      eye = ctx?.plane ?? null;
       // the content key is only rebuilt when the list looks different (new array or new
       // length) or every 0.25 s, not every frame: tiles stream in slowly
       keyAge += dt || 0;
       if (pending || list !== lastList || list.length !== lastLen || keyAge > 0.25) {
         lastList = list; lastLen = list.length; keyAge = 0;
         refresh(list, world);
+        fillSwarms(eye, false);
       }
 
       const U = uniforms;
@@ -475,6 +509,7 @@ export function createWindVisuals(scene) {
         o.dispose?.();
       }
       quad.dispose();
+      puff.dispose();
       air.uPath.value.dispose();
       cache.clear();
     },
