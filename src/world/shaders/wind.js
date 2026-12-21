@@ -43,7 +43,7 @@ float n1 = texture2D(uSmokeNoise, sq * (0.16 + 0.05 * age) + vSmoke.zw).r;
 // the fine curls are dragged along by the large ones, and slide over them with time
 float n2 = texture2D(uSmokeNoise, sq.yx * 0.42 + vSmoke.wz * 1.7 + vec2(n1, -n1) * 0.32 + vec2(0.0, age * 0.22)).r;
 float edge = 1.0 - sr;
-float dens = edge * edge * smoothstep(0.34 + 0.12 * age, 0.86, n1 * 0.55 + n2 * 0.62);
+float dens = edge * edge * smoothstep(0.24 + 0.14 * age, 0.8, n1 * 0.55 + n2 * 0.62);
 // thin smoke lets the low sun through: bright edges, a greyer heart
 vec3 smokeCol = diffuse * mix(1.0, 0.72, dens);
 #ifdef USE_FOG

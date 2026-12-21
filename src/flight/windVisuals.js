@@ -38,7 +38,7 @@ import { FLAG_L, FLAG_H, patchLeaves, patchFlags } from './shaders/sheets.js';
 const KIND = { stream: 0, cross: 1, thermal: 2, downdraft: 3 };
 // how much matter each kind of air carries: a number per source, or per metre of street
 const MOTES = { stream: 7.0, cross: 300, thermal: 210, downdraft: 80 };
-const WISPS = { stream: 0.55, cross: 12, thermal: 12, downdraft: 6 };
+const WISPS = { stream: 0.85, cross: 12, thermal: 12, downdraft: 6 };
 const LEAVES = { stream: 0.85, cross: 20, thermal: 18, downdraft: 26 };
 const MAX_FLAGS = 48;
 const BUILD_MS = 1.5;            // per-frame budget for building new source visuals (time-sliced)
@@ -271,7 +271,7 @@ export function createWindVisuals(scene) {
     fogHeight: fogUniforms.fogHeight, fogSunDir: fogUniforms.fogSunDir,
     uSunCol: { value: new THREE.Color() }, uSkyCol: { value: new THREE.Color() }, uLampCol: { value: new THREE.Color() },
     uShadow: { value: null }, uShadowM: { value: new THREE.Matrix4() }, uShadowOn: { value: 0 },
-    uPx: { value: 600 }, uMist: { value: 0.1 },
+    uPx: { value: 600 }, uMist: { value: new THREE.Vector2(0.36, 0.8) },
     uPlane: { value: new THREE.Vector3(0, -1e4, 0) }, uRide: { value: 0 }, uLift: { value: 0 }, uThermal: { value: 1 },
   };
   // premultiplied: matter both covers a little of what is behind it and adds its own light
@@ -460,9 +460,10 @@ export function createWindVisuals(scene) {
         U.uThermal.value = thermalFade((palette.progress ?? 0) * HER_DISTANCE);
         // sunlight and skylight as the matter scatters them (radiance, before tone mapping)
         U.uSunCol.value.copy(palette.sunColor).lerp(palette.windRibbon, 0.2).multiplyScalar((palette.sunIntensity ?? 3) / Math.PI);
-        U.uSkyCol.value.copy(palette.windRibbon).lerp(palette.skyHorizon ?? white, 0.45).multiplyScalar(0.3 + 0.42 * dusk);
+        U.uSkyCol.value.copy(palette.windRibbon).lerp(palette.skyHorizon ?? white, 0.45).multiplyScalar(0.3 + 0.6 * dusk);
         U.uLampCol.value.copy(palette.herGlow ?? palette.sunColor).multiplyScalar(1.6 * (palette.streetLights ?? 0));
-        U.uMist.value = 0.36 - 0.06 * dusk;
+        // as the city darkens a little mist goes a long way, and rising air must not look like smoke
+        U.uMist.value.set(0.21 - 0.08 * dusk, 0.84 - 0.66 * dusk);
       }
     },
 

@@ -815,8 +815,8 @@ varying vec2 vSUv;`)
         birds.color.setHex(0x3a3440).lerp(tmp.copy(tint).multiplyScalar(0.25), 0.4);
         // smoke is lit by the sky around it: warm grey by day, slate at blue hour (the
         // sun shining through it is added in the shader)
-        smoke.color.copy(palette.hemiSky).lerp(palette.skyHorizon, 0.45).multiplyScalar(0.42 - 0.2 * (palette.windowGlow ?? 0));
-        smoke.opacity = 0.62 - 0.14 * (palette.windowGlow ?? 0);
+        smoke.color.copy(palette.hemiSky).lerp(palette.skyHorizon, 0.45).multiplyScalar(0.62 - 0.36 * (palette.windowGlow ?? 0));
+        smoke.opacity = 0.95 - 0.3 * (palette.windowGlow ?? 0);
       }
       if (palette.skyHorizon && palette.fogColor) {
         water.color.copy(palette.skyTop).lerp(tmp.setHex(0x1d3a48), 0.7);

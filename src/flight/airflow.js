@@ -57,7 +57,7 @@ export function createAirflow() {
           float rr = 0.02 + 0.1 * f;
           p = vec3(aP.y * (${TIP[0]} - 0.05 * f) + cos(roll) * rr, ${TIP[1]} + sin(roll) * rr + 0.05 * f, ${TIP[2]} + f * ${TRAIL.toFixed(1)});
           lb = 0.022 + 0.13 * f; la = lb + 0.26;
-          vA = smoothstep(0.0, 0.08, f) * (1.0 - f) * (1.0 - f) * 0.2;
+          vA = smoothstep(0.0, 0.08, f) * (1.0 - f) * (1.0 - f) * 0.5;
         } else {
           // dust parts around the wings, quickens, and closes in the wake behind the tail
           float z = mix(-1.7, 3.0, f);
@@ -78,7 +78,9 @@ export function createAirflow() {
         // a soft ellipsoid's silhouette: long from the side, round from behind
         c += e1 * vQ.x * sqrt(la * la * s * s + lb * lb * (1.0 - s * s)) + cross(e1, v) * vQ.y * lb;
         float m = max(dot(normalize(wp.xyz - cameraPosition), fogSunDir), 0.0);
-        vCol = min(uSun * (0.35 + 1.2 * m * m * m * m) + uSky, vec3(1.6));
+        vCol = uSun * (0.35 + 1.2 * m * m * m * m) + uSky;
+        vCol *= min(1.0, 1.4 / max(max(vCol.r, vCol.g), max(vCol.b, 1e-4)));
+        if (aP.w < 0.5) vA *= 0.3 + 0.7 * s; // seen from behind, the puffs line up: keep the sum faint
         vN = vec3(fract(gen * 0.37 + aP.x) * 5.0, fract(gen * 0.61 + aP.y * 0.3) * 5.0, 0.0);
         gl_Position = projectionMatrix * vec4(c, 1.0);
       }`,

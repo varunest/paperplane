@@ -128,6 +128,8 @@ float airSun(vec3 p) {
   float s = textureLod(uShadow, vec3(c.xy, c.z - 0.001), 0.0);
   return mix(s, 1.0, smoothstep(0.42, 0.5, max(max(e.x, e.y), abs(c.z - 0.5))));
 }
+// bright, never burnt out, and without the hue shift of a per-channel clamp
+vec3 airCap(vec3 c, float top) { return c * min(1.0, top / max(max(c.r, c.g), max(c.b, 1e-4))); }
 // forward scattering: matter between us and the low sun lights up
 float airPhase(vec3 toP) {
   float m = max(dot(toP, fogSunDir), 0.0), m2 = m * m, m4 = m2 * m2;
@@ -179,7 +181,7 @@ void main() {
   float m2px = uPx * 0.5 / depth, px = size * m2px; // radius in pixels
   // very near the lens a mote opens into a soft disc
   float blur = clamp((3.6 - depth) / 3.0, 0.0, 1.0);
-  float hs = max(size, 1.05 / m2px) + 0.05 * blur * blur;
+  float hs = max(size, 1.3 / m2px) + 0.05 * blur * blur;
   float keep = size / hs;                 // the same light, spread wider
   a *= pow(keep, 0.9) * smoothstep(0.35, 1.0, depth);
   vBokeh = blur;
@@ -197,13 +199,13 @@ void main() {
   // a slow glint as it turns
   float tw = 0.5 + 0.5 * sin(uTime * (0.7 + 1.5 * pick) + rank * 80.0);
   float glint = 0.45 + 1.3 * tw * tw * tw;
-  vec3 c = uSunCol * airPhase(dir) * glint * mix(0.22, 1.0, sun) + uSkyCol * (0.75 + 0.4 * glint);
+  vec3 c = uSunCol * airPhase(dir) * glint * mix(0.22, 1.0, sun) + uSkyCol * (0.3 + 0.65 * glint);
   // at blue hour a few of them drift through lamplight
-  c += uLampCol * step(0.86, rank) * tw * tw * (1.0 - smoothstep(6.0, 26.0, A.p.y));
+  c += uLampCol * step(0.8, rank) * (0.25 + tw * tw) * (1.0 - smoothstep(6.0, 26.0, A.p.y));
   if (column) c *= 1.35 + 0.35 * uSunCol / (1.0 + uSunCol);   // warm, rising
   if (A.kind > 2.5) c = c * 0.45 + uSkyCol * 0.25;
   c *= 1.0 + 0.7 * A.gust + 0.9 * ride;
-  vCol = min(c, vec3(3.2));
+  vCol = airCap(c, 3.0);
   vA = min(1.0, a * airClear(A.p) * mix(1.0, 0.75, fluff));
   gl_Position = projectionMatrix * vec4(P, 1.0);
 }`;
@@ -241,7 +243,7 @@ void main() {
 // ------------------------------------------------------------------ mist
 export const wispVertex = AIR_PATH_GLSL + AIR_LIGHT_GLSL + BILLBOARD_GLSL + /* glsl */`
 attribute float aHead; attribute vec4 aRnd;
-uniform vec3 uPlane; uniform float uRide; uniform float uLift; uniform float uThermal; uniform float uMist;
+uniform vec3 uPlane; uniform float uRide; uniform float uLift; uniform float uThermal; uniform vec2 uMist; // mist opacity: (streets, columns)
 varying vec2 vQ; varying vec3 vCol; varying float vA; varying vec4 vN; varying float vEnd;
 void main() {
   vQ = position.xy; vA = 0.0; vCol = vec3(0.0); vN = vec4(0.0); vEnd = 0.0;
@@ -251,14 +253,14 @@ void main() {
   float depth = -mv.z;
   if (depth < 5.0 || depth > 240.0 || A.life < 0.01) return;
   bool column = A.kind > 1.5;
-  float lb = A.r * (column ? 0.26 + 0.14 * aRnd.z : 0.17 + 0.17 * aRnd.z);
+  float lb = A.r * (column ? 0.26 + 0.14 * aRnd.z : 0.2 + 0.18 * aRnd.z);
   float la = lb * (column ? 2.6 : 4.2);
   // the camera flies through: a puff opens out and is gone long before it reaches the lens
-  float a = A.life * smoothstep(5.0, 22.0, depth - la * 0.5) * airClear(A.p) * (1.0 - smoothstep(190.0, 240.0, depth));
+  float a = A.life * mix(0.35, 1.0, smoothstep(20.0, 55.0, depth)) * smoothstep(5.0, 24.0, depth - la * 0.5) * airClear(A.p) * (1.0 - smoothstep(190.0, 240.0, depth));
   a *= smoothstep(0.5, 1.0 + lb, A.p.y);            // never cut by the road
   float near = 1.0 - smoothstep(8.0, 45.0, distance(A.p, uPlane));
   a *= 1.0 + 0.9 * A.gust + 0.5 * near * (column ? uLift : uRide);
-  a *= column ? uThermal * 2.3 : 1.0;
+  a *= column ? uThermal * uMist.y : uMist.x;
   float sun = airSun(A.p);
   vec3 dir = normalize(A.p - cameraPosition);
   float endOn;
@@ -266,8 +268,8 @@ void main() {
   a *= mix(1.0, 0.55, endOn * endOn);               // end-on a puff would pile up
   vCol = uSunCol * (0.28 + 0.24 * airPhase(dir)) * mix(0.3, 1.0, sun) + uSkyCol * 0.8;
   if (A.kind > 2.5) vCol = uSkyCol;
-  vCol = min(vCol, vec3(1.25, 1.12, 1.0));
-  vA = a * uMist * mix(0.55, 1.0, sun);
+  vCol = airCap(vCol, 1.25);
+  vA = min(a * mix(0.6, 1.0, sun), 0.85);
   vEnd = endOn;
   // its own patch of the noise, slowly evolving
   vN = vec4(aRnd.xy * 7.0 + uTime * vec2(0.004, 0.011), aRnd.zw * 5.0 - uTime * vec2(0.013, 0.006));

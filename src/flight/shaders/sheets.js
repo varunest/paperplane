@@ -111,7 +111,7 @@ export function patchLeaves(mat, uniforms) {
 // ---------------------------------------------------------------- flags
 // position: x 0 (hoist) .. FLAG_L, y 0 (top) .. -FLAG_H. The free end flies on the breeze:
 // travelling folds that grow toward the fly end, slanted, with a sag that a gust lifts out.
-export const FLAG_L = 1.9, FLAG_H = 0.95;
+export const FLAG_L = 2.5, FLAG_H = 1.25;
 const FLAG_HEAD = BREEZE_GLSL + /* glsl */`
 uniform float uTime;
 attribute vec2 aFlag; // seed, colour
@@ -120,10 +120,10 @@ vec3 flagShape(vec2 p, vec3 down, float wind, float ph) {
   float x = p.x / ${FLAG_L.toFixed(2)}, y = -p.y / ${FLAG_H.toFixed(2)};
   float taper = 1.0 - 0.32 * x;                       // a burgee: narrowing to the fly
   vec3 q = vec3(p.x, (p.y + ${(FLAG_H / 2).toFixed(3)}) * taper - ${(FLAG_H / 2).toFixed(3)}, 0.0);
-  float s = p.x * 3.1 - ph + 0.9 * y * x;
+  float s = p.x * 2.6 - ph + 0.9 * y * x;
   float amp = x * (0.62 - 0.2 * x) * (0.34 + 0.12 * wind);
   float w1 = sin(s), w2 = sin(s * 1.83 + 1.3 + y * 1.1);
-  q.z += amp * (w1 * 0.62 + w2 * 0.24) + 0.02 * x * sin(p.x * 13.0 - ph * 2.3 + y * 5.0);
+  q.z += amp * (w1 * 0.62 + w2 * 0.24) + 0.02 * x * sin(p.x * 11.0 - ph * 2.3 + y * 5.0);
   q.x -= amp * (0.32 + 0.12 * cos(s * 2.0));           // folds use up length
   q += down * x * x * mix(0.62, 0.16, wind) * (1.0 + 0.12 * sin(ph * 0.37));
   return q;
@@ -144,7 +144,7 @@ const FLAG_COLOR = /* glsl */`
 #include <color_fragment>
 {
   // sun-bleached bunting: faded red, indigo or ochre with a cream band, hemmed edges
-  vec3 dye = vFlHue < 0.34 ? vec3(0.42, 0.075, 0.05) : (vFlHue < 0.67 ? vec3(0.07, 0.13, 0.27) : vec3(0.52, 0.3, 0.07));
+  vec3 dye = vFlHue < 0.34 ? vec3(0.55, 0.1, 0.06) : (vFlHue < 0.67 ? vec3(0.1, 0.2, 0.38) : vec3(0.62, 0.38, 0.1));
   vec3 cream = vec3(0.68, 0.61, 0.48);
   float aa = max(fwidth(vFl.y), 0.004);
   float band = 1.0 - smoothstep(0.13 - aa, 0.13 + aa, abs(vFl.y - 0.5));
