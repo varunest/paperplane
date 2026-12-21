@@ -29,7 +29,7 @@ import { FACADE_VARYINGS, FACADE_PARS, FACADE_SURFACE, FACADE_NORMAL, FACADE_SPE
 import { installSurface } from './shaders/surface.js';
 import { installWater } from './shaders/water.js';
 import { installPools } from './shaders/pools.js';
-import { leafAtlas } from './leafAtlas.js';
+import { leafAtlas, plantAtlas } from './leafAtlas.js';
 import { LEAF_GLSL, FOLIAGE_SWAY, FOLIAGE_PARS, FOLIAGE_LIGHT, FOLIAGE_SKY } from './shaders/foliage.js';
 import { PEOPLE_GLSL, BIRD_VERT_PARS, BIRD_VERT, peopleDepthMaterial } from './shaders/people.js';
 import { vehicleMaterial, vehicleDepthMaterial, decalMaterial } from './shaders/vehicles.js';
@@ -128,6 +128,7 @@ export function createMaterials() {
     uBreezeO: { value: null },
     uLeafTex: { value: leafAtlas() },      // foliage (shaders/foliage.js)
     uFolNoise: { value: noiseTexture() },
+    uPlantTex: { value: plantAtlas() },
   };
   const breeze = createBreezeField();
   U.uBreeze.value = breeze.vecs;
@@ -166,7 +167,7 @@ totalEmissiveRadiance += fEmit;`);
   props.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, {
       uLights: U.uLights, uTime: U.uTime, uBreeze: U.uBreeze, uBreezeO: U.uBreezeO, uSky: U.uSky, uSkyTop: U.uSkyTop,
-      uLeafTex: U.uLeafTex, uFolNoise: U.uFolNoise,
+      uLeafTex: U.uLeafTex, uFolNoise: U.uFolNoise, uPlantTex: U.uPlantTex,
     });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
@@ -246,7 +247,7 @@ ppFoliageColor(diffuseColor.rgb, vLeaf, vPW, vNW, vViewPosition);`)
 ppFoliageNormal(normal, vViewPosition, faceDirection);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 if (vEmit.a < 1.5) {
-  totalEmissiveRadiance += vEmit.rgb * mix(1.0, 0.12 + uLights * 2.6, vEmit.a) * sGlass;
+  totalEmissiveRadiance += vEmit.rgb * mix(1.0, 0.12 + uLights * 2.6, vEmit.a) * sGlass * ppGlow;
 } else if (vEmit.a > 2.5) {
   // the fountain's falling water (its strands: shaders/surface.js): light caught inside it
   totalEmissiveRadiance += (uSkyTop * 0.5 + uSky * 0.5) * diffuseColor.rgb * 0.22;
@@ -258,7 +259,7 @@ if (vEmit.a < 1.5) {
   // material with the same cut (and sway), put on any props mesh that carries cards
   const leafDepth = new MeshDepthMaterial();
   leafDepth.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uTime: U.uTime, uBreeze: U.uBreeze, uBreezeO: U.uBreezeO, uLeafTex: U.uLeafTex });
+    Object.assign(sh.uniforms, { uTime: U.uTime, uBreeze: U.uBreeze, uBreezeO: U.uBreezeO, uLeafTex: U.uLeafTex, uPlantTex: U.uPlantTex });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 ${BREEZE_GLSL}
@@ -274,9 +275,9 @@ if (aLeaf.z > 0.5) ppFoliageSway(transformed, aSway, aLeaf, (modelMatrix * vec4(
 varying vec3 vLeaf;
 ${LEAF_GLSL}`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
-if (vLeaf.z > 0.5 && vLeaf.z < 8.5 && ppLeaf(vLeaf).a < 0.5) discard;`);
+if (ppIsCard(vLeaf.z) && ppLeaf(vLeaf).a < 0.5) discard;`);
   };
-  leafDepth.customProgramCacheKey = () => 'pp-leaf-depth-3';
+  leafDepth.customProgramCacheKey = () => 'pp-leaf-depth-4';
   props.onBeforeRender = (renderer, scene, camera, geometry, object) => {
     if (object.customDepthMaterial === undefined && geometry.attributes.aLeaf) object.customDepthMaterial = leafDepth;
   };

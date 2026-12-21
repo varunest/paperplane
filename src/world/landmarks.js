@@ -6,7 +6,7 @@ import { HER_DISTANCE, LAUNCH_HEIGHT } from '../core/config.js';
 import { pathFrame } from '../core/path.js';
 import { STYLE } from './districts.js';
 import { lin as _lin, shade as _shade } from './builder.js';
-import { pottedPlant, plant, flower, stem } from './flora.js';
+import { pottedPlant, plant, flower, stem, roundLeaf } from './flora.js';
 
 // Window rectangle inside a facade cell starts this far up the floor (shared with the shader).
 export const WIN_Y0 = 0.22;
@@ -522,7 +522,20 @@ export function buildSillPlants(P, F = P) {
   };
   const G = SILL_POTS.geranium, gx = APT.holeX1 + G.dx;
   terracotta(gx, G.z, G.pot, G.h, _lin(0xa8684a), 1);
-  plant(P, gx, y0 + G.h * 0.88, G.z, { r: G.r, h: 0.16, greens: GERANIUM_LEAVES, blooms: null, seed: 41, sway: 0.03 });
+  // round leaves, each on its own stalk, in a loose dome: small and pale at the top, broad below
+  const yS = y0 + G.h * 0.9;
+  P.swayK = 0.012;
+  for (let i = 0; i < 30; i++) {
+    const f = (i + 0.5) / 30, a = i * 2.39996 + 0.4, j = ((i * 37) % 11) / 10 - 0.5;
+    const rr = G.r * (0.12 + 0.62 * Math.sqrt(f)) * (1 + 0.16 * j), ca = Math.cos(a), sa = Math.sin(a);
+    const c = [gx + ca * rr, yS + 0.05 + 0.115 * (1 - f * f) + 0.035 * j, G.z + sa * rr];
+    const lean = 0.25 + 0.85 * f, l = Math.hypot(lean, 1, j * 0.6);
+    const up = [(ca * lean - sa * j * 0.6) / l, 1 / l, (sa * lean + ca * j * 0.6) / l];
+    P.color(_shade(GERANIUM_LEAVES[0], 0.5));
+    stem(P, [gx + ca * 0.012, yS, G.z + sa * 0.012], c, 0.0035, [sa, 0.3, -ca]);
+    roundLeaf(P, c, up, 0.03 + 0.014 * f + 0.008 * j, _shade(GERANIUM_LEAVES[i % 4], 0.62 + 0.3 * (1 - f) + 0.12 * j), a + 3.1);
+  }
+  P.swayK = 0;
   const top = y0 + G.h;
   for (const [ox, oz, oy, k] of [[-0.05, -0.03, 0.26, 1], [0.06, 0.02, 0.3, 2], [0.0, 0.07, 0.23, 3], [0.07, -0.06, 0.21, 4], [-0.07, 0.05, 0.19, 5]]) {
     umbel(P, [gx + ox * 0.3, top + 0.06, G.z + oz * 0.3], [gx + ox, top + oy, G.z + oz], 0.045, k);
@@ -537,6 +550,6 @@ export function buildCornerPlant(P) {
   const pl = ROOM_FURNITURE.plant, fl = APT.roomFloor;
   P.emit(_shade(_lin(0xffe2c0), 0.1), 0);
   pottedPlant(P, pl.x, fl, pl.z, { r: 0.24, h: 0.46, col: _lin(0xb4643c) },
-    { r: 0.36, h: 0.75, shape: 'spiky', blooms: null, seed: 90, sway: 0 });
+    { r: 0.28, h: 0.75, shape: 'spiky', blooms: null, seed: 90, sway: 0 });
   P.emit(null);
 }

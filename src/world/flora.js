@@ -23,10 +23,10 @@ export const SPECIES = ['plane', 'linden', 'wide', 'cherry', 'poplar', 'conifer'
 const PAL = {
   plane: { leaf: [[0.0806, 0.122, 0.0364], [0.0962, 0.135, 0.0442], [0.065, 0.107, 0.0338]], bark: [1, 1, 1], kind: 1, wood: 21 },
   linden: { leaf: [[0.065, 0.117, 0.0312], [0.0832, 0.133, 0.0364], [0.052, 0.0962, 0.0312]], bark: lin(0x756c62), kind: 2, wood: 22 },
-  wide: { leaf: [[0.0572, 0.091, 0.0338], [0.0728, 0.104, 0.039], [0.0468, 0.078, 0.0312]], bark: lin(0x6c645b), kind: 3, wood: 22 },
+  wide: { leaf: [[0.066, 0.103, 0.036], [0.081, 0.116, 0.042], [0.055, 0.09, 0.034]], bark: lin(0x6c645b), kind: 3, wood: 22 },
   cherry: { leaf: [[0.7, 0.55, 0.53], [0.74, 0.62, 0.59], [0.66, 0.47, 0.47]], bark: lin(0x6a5b55), kind: 4, wood: 23 },
-  poplar: { leaf: [[0.052, 0.082, 0.032], [0.064, 0.094, 0.038], [0.044, 0.07, 0.03]], bark: lin(0x8a8478), kind: 5, wood: 24 },
-  conifer: { leaf: [[0.042, 0.066, 0.036], [0.05, 0.076, 0.038], [0.036, 0.058, 0.036]], bark: lin(0x64544a), kind: 6, wood: 24 },
+  poplar: { leaf: [[0.064, 0.1, 0.036], [0.076, 0.112, 0.042], [0.055, 0.086, 0.034]], bark: lin(0x8a8478), kind: 5, wood: 24 },
+  conifer: { leaf: [[0.053, 0.082, 0.042], [0.062, 0.094, 0.045], [0.046, 0.072, 0.042]], bark: lin(0x64544a), kind: 6, wood: 24 },
 };
 const WARM = lin(0xffb070);
 const BLADE = [0.5, 0, 9]; // leaf light, no cut: blades, petals, small leaves
@@ -120,6 +120,30 @@ export function flower(P, c, up, r, col, eye, spin = 0) {
   P.c = eye;
   const lift = (p) => [p[0] + up[0] * r * 0.12, p[1] + up[1] * r * 0.12, p[2] + up[2] * r * 0.12];
   P.triN(lift(at(0.3, r * 0.32)), lift(at(2.4, r * 0.32)), lift(at(4.5, r * 0.32)), up, up, up);
+  P.c = base; P.L = L;
+}
+
+/**
+ * One round, scalloped leaf (a geranium's) at c, facing `up`, radius r: a pale middle, the
+ * darker band, a rim that lifts and dips. 36 triangles: for the one plant seen at arm's length.
+ */
+export function roundLeaf(P, c, up, r, col, spin = 0) {
+  const [u, w] = basis(up), n = 9, base = P.c, L = P.L;
+  P.L ??= BLADE;
+  const at = (a, k, lift) => { const x = Math.cos(a) * k * r, y = Math.sin(a) * k * r; return [0, 1, 2].map((i) => c[i] + u[i] * x + w[i] * y + up[i] * lift * r); };
+  const nr = (a, k) => norm([0, 1, 2].map((i) => up[i] - (u[i] * Math.cos(a) + w[i] * Math.sin(a)) * k));
+  const cols = [shade(col, 1.15), shade(col, 0.66), shade(col, 1.12)];
+  const v = (p, q, k) => { P.c = cols[k]; P.v(p[0], p[1], p[2], q[0], q[1], q[2]); };
+  const mid = at(0, 0, 0);
+  for (let i = 0; i < n; i++) {
+    const a = spin + 0.22 + (i / n) * 5.85, b = spin + 0.22 + ((i + 1) / n) * 5.85, m = (a + b) / 2; // open at the stalk
+    const A = at(a, 0.58, 0.1), B = at(b, 0.58, 0.1), na = nr(a, 0.35), nb = nr(b, 0.35);
+    const wave = i % 2 ? 0.2 : 0.06, A1 = at(a, 0.9, 0.12), B1 = at(b, 0.9, 0.12), M = at(m, 1.05, wave);
+    v(mid, up, 0); v(A, na, 1); v(B, nb, 1);
+    v(A, na, 1); v(A1, na, 2); v(M, na, 2);
+    v(A, na, 1); v(M, nb, 2); v(B, nb, 1);
+    v(B, nb, 1); v(M, nb, 2); v(B1, nb, 2);
+  }
   P.c = base; P.L = L;
 }
 
@@ -226,16 +250,18 @@ const CARD_ORDER = [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2];
 /** Points round a crown where its boughs end: the same ones at every level of detail. */
 function boughsOf(sp, c, t, r) {
   const x = t.x, z = t.z, out = [];
-  const yaw = r() * 6.28, lean = r() * 6.28, lop = 0.1 + r() * 0.14; // no crown is even: one side reaches further
+  const yaw = r() * 6.28, lean = r() * 6.28, lop = 0.12 + r() * 0.2; // no crown is even: one side reaches further
+  // and no two outlines: one bough stands proud, one is stunted, the shoulders sit high or low
+  const proud = Math.floor(r() * 4), weak = 2 + Math.floor(r() * (c.n - 4)), slump = (r() - 0.5) * 0.5;
   const crMean = c.cr * Math.cbrt(c.rx * c.rx * Math.min(c.ry, c.rx * 1.3));
   for (let i = 0; i < c.n; i++) {
     const vy = i === c.n - 1 ? -0.1 : 0.93 - 1.55 * ((i + 0.35) / (c.n - 1)); // from the top down; an open underside
     const a = i * GOLDEN + yaw + (r() - 0.5) * 0.7;
     const rad = Math.sqrt(Math.max(0.06, 1 - vy * vy)) * (0.86 + 0.28 * r()) * (1 + lop * Math.cos(a - lean));
     const k = i === c.n - 1 ? 0.12 : c.out;                                   // the last one fills the middle
-    const cr = crMean * (0.8 + 0.42 * r()) * (vy > 0.7 ? 0.85 : 1);
-    const p = [x + Math.cos(a) * rad * c.rx * k, c.cy + vy * c.ry * (sp === 'poplar' ? 0.78 : 0.7) + (r() - 0.5) * 0.25 * cr, z + Math.sin(a) * rad * c.rx * k];
-    out.push({ p, cr, vy, a, tone: 0.84 + 0.34 * r(), phase: r() * 6.28, h01: clamp01((p[1] - (c.cy - c.ry)) / (2 * c.ry)) });
+    const cr = crMean * (0.72 + 0.5 * r()) * (vy > 0.7 ? 0.8 : 1) * (i === weak ? 0.72 : i === proud ? 1.12 : 1);
+    const p = [x + Math.cos(a) * rad * c.rx * k, c.cy + (vy * (sp === 'poplar' ? 0.78 : 0.7) + (i === proud ? 0.16 : 0) - slump * 0.35 * rad * (1 - Math.abs(vy))) * c.ry + (r() - 0.5) * 0.35 * cr, z + Math.sin(a) * rad * c.rx * k];
+    out.push({ p, cr, vy, a, tone: 0.78 + 0.46 * r(), phase: r() * 6.28, h01: clamp01((p[1] - (c.cy - c.ry)) / (2 * c.ry)) });
   }
   return out;
 }
@@ -254,7 +280,7 @@ function broadleaf(P, t, sp, pal, r, K, q) {
   const k = R / 2.8;
   const r0 = (sp === 'poplar' ? 0.115 : sp === 'cherry' ? 0.12 : 0.14) * k + 0.04 + t.h * 0.004;
   // this tree's own green: a little yellower or bluer, lighter or darker than its neighbour's
-  const hue = r() - 0.5, val = 0.84 + 0.36 * r();
+  const hue = r() - 0.5, val = 1.0 + 0.4 * r();
   const own = (col, v) => [col[0] * v * val * (1 + hue * (sp === 'cherry' ? 0.06 : 0.36)), col[1] * v * val * (sp === 'cherry' ? 1 + hue * 0.12 : 1), col[2] * v * val * (1 - hue * 0.2)];
 
   // ---- trunk and leader
@@ -310,9 +336,9 @@ function broadleaf(P, t, sp, pal, r, K, q) {
       return norm(n);
     };
     if (c.core && q < 2 && (inner < 1 || (q ? i % 3 === 1 && b.h01 < 0.85 : b.h01 < 0.8))) {
-      const cr = b.cr * c.core * (inner < 1 ? 1.3 : 1);
+      const cr = b.cr * c.core * (inner < 1 ? 1.2 : 0.85);
       P.swayK = sw; P.L = [0, 0, 10 + pal.kind];
-      const cc = own(base, lit * 0.7);
+      const cc = own(base, lit * 1.15);
       P.clump(p[0], p[1], p[2], cr, cr * (poplar ? 1.3 : 0.85), cr, 0, 0.22, ((t.seed ?? 1) * 17 + i) >>> 0, () => cc,
         { x, y: c.cy, z, rx: c.rx, ry: c.ry, rz: c.rx, k: 0.6 });
       P.swayK = 0; P.L = null;
@@ -342,7 +368,7 @@ function broadleaf(P, t, sp, pal, r, K, q) {
       const v = lit * (0.88 + 0.26 * r()) * (1 + 0.3 * d[1]);
       const tone = pal.leaf[Math.floor(r() * 3)];
       const col = mixRGB(base, tone, 0.6);
-      const c1 = own(col, v * 1.12), c0 = own(col, v * (sp === 'cherry' ? 0.84 : 0.58));
+      const c1 = own(col, v * 1.12), c0 = own(col, v * (sp === 'cherry' ? 0.84 : 0.66));
       sprayCard(P, from, d, len, hw, f0, nrm, pal.kind, c0, c1, sw * 0.95, sw * 1.12, r() < 0.5 ? 1 : -1);
     }
   }
@@ -416,7 +442,7 @@ export function buildTree(P, t, lod = 0, opts = {}) {
   const K = Math.min(0.45, 0.12 + t.h * 0.025) * (sp === 'conifer' ? 0.6 : sp === 'poplar' ? 1.15 : 1);
   const q = lod >= 1 ? 2 : opts.lite ? 1 : 0;
   // plaza trees are lit warm from below by the string lights
-  P.emit(t.plaza ? shade(mixRGB(WARM, pal.leaf[0], 0.6), 0.006) : null, 1);
+  P.emit(t.plaza ? shade(mixRGB(WARM, pal.leaf[0], 0.6), 0.012) : null, 1);
   if (sp === 'conifer') conifer(P, t, pal, r, K, q);
   else broadleaf(P, t, sp, pal, r, K, q);
   P.emit(null);
@@ -454,13 +480,19 @@ function lawnBase(P, t, r, lite = false) {
 // ------------------------------------------------------------------ plants
 export const LEAF_GREENS = [[0.05, 0.084, 0.03], [0.062, 0.096, 0.034], [0.076, 0.108, 0.036], [0.038, 0.068, 0.03], [0.092, 0.116, 0.044]];
 export const BLOOMS = hexes([0xc84f5e, 0xd9a640, 0xe8e4da, 0xb0588f, 0xd8784a, 0x8a68b0, 0xd98c9e]);
-const EYES = hexes([0xf2d04a, 0x6a4a2a, 0xf2e8c0]);
+
+// cards cut from the plant atlas (shaders/foliage.js)
+const GERANIUM = 31, SHRUB = 32, VINE = 33, LAVENDER = 34, POSY = 35, STRAP = 36;
+const LAVENDER_BLUE = lin(0x897ba6);
 
 /**
- * A leafy plant (a shrub, a geranium, a fern) on the ground or in a pot:
- * a soft core, leaves on stalks fanning out and up, and flowers on stems.
+ * A leafy plant (a shrub, a geranium, lavender, a fern) on the ground or in a pot: sprays
+ * leaning out of one crown, dark at the stalk, and flowers standing out of them. No body
+ * under the leaves: one sees between them.
  * o: {r (radius), h (height), greens, blooms (null: no flowers), flowers (count),
- *     seed, sway, lod (1: fewer leaves, no stems), shape: 'mound' | 'spiky' | 'ball'}
+ *     seed, sway, lod (1: fewer sprays), shape: 'mound' | 'spiky' | 'ball',
+ *     leaf ('geranium' | 'shrub' | 'lavender'; mounds: else by the seed),
+ *     trail: [x, z] (unit): stems hanging over the edge on that side, lip: how far off it is}
  */
 export function plant(P, x, y, z, o = {}) {
   const r = mulberry32(((o.seed ?? 1) * 7919 + 13) >>> 0);
@@ -470,105 +502,132 @@ export function plant(P, x, y, z, o = {}) {
   const sw = o.sway ?? 0.05;
   const shape = o.shape ?? 'mound';
   const base = P.c;
+  const green = (k) => shade(greens[Math.floor(r() * greens.length)], k);
+  const flip = () => (r() < 0.5 ? 1 : -1);
   P.swayK = sw * 0.5;
   if (shape === 'ball') {
-    // a clipped ball (box, bay): a dense leafy body, and short sprays breaking its outline
-    const cy = y + Hh;
-    const crown = { x, y: cy, z, rx: R, ry: R, rz: R, k: 0.9 };
+    // a clipped ball (box, bay): a dark leafy heart well inside, short sprays all round it
+    const cy = y + Hh, k = lod ? 0.86 : 0.7;
     P.L = [0, 0, 12];
-    P.clump(x, cy, z, R * 0.88, R * 0.86, R * 0.88, 0, 0.08, (o.seed ?? 1) * 13,
-      (h, rr) => shade(greens[Math.floor(rr() * greens.length)], 0.8 + 0.35 * Math.max(0, 0.5 + h / R)), crown);
+    P.clump(x, cy, z, R * k, R * k, R * k, 0, 0.06, (o.seed ?? 1) * 13,
+      (h, rr) => shade(greens[Math.floor(rr() * greens.length)], (lod ? 0.8 : 0.5) + 0.3 * Math.max(0, 0.5 + h / R)), { x, y: cy, z, rx: R, ry: R, rz: R, k: 0.95 });
     P.L = null;
     if (!lod) {
-      const rot = r() * 6.28, m = 7;
+      const rot = r() * 6.28, m = 11;
       for (let i = 0; i < m; i++) {
-        const vy = 0.95 - (1.6 * i) / (m - 1), q = Math.sqrt(1 - vy * vy), a = i * GOLDEN + rot;
-        const d = [Math.cos(a) * q, vy, Math.sin(a) * q];
-        const g = shade(greens[Math.floor(r() * greens.length)], 0.95 + 0.3 * r());
-        sprayCard(P, [x + d[0] * R * 0.3, cy + d[1] * R * 0.3, z + d[2] * R * 0.3], d, R * 0.82, R * 0.6, [r() - 0.5, 0.4, r() - 0.5],
-          (v) => norm([v[0] - x, v[1] - cy + R * 0.25, v[2] - z]), 5, shade(g, 0.5), g, sw * 0.4, sw * 0.7, r() < 0.5 ? 1 : -1);
+        const vy = 0.97 - (1.75 * i) / (m - 1), q = Math.sqrt(1 - vy * vy), a = i * GOLDEN + rot;
+        const n = [Math.cos(a) * q, vy, Math.sin(a) * q];
+        // each lies along the ball and lifts off it a little at its tip
+        const [u, w] = basis(n), t = r() * 6.28, ct = Math.cos(t), st = Math.sin(t);
+        const d = norm([u[0] * ct + w[0] * st + n[0] * 0.5, u[1] * ct + w[1] * st + n[1] * 0.5, u[2] * ct + w[2] * st + n[2] * 0.5]);
+        const len = R * 1.02, g = green((0.95 + 0.35 * r()) * (0.8 + 0.25 * vy));
+        const b = [x + n[0] * R * 0.74 - d[0] * len * 0.5, cy + n[1] * R * 0.74 - d[1] * len * 0.5, z + n[2] * R * 0.74 - d[2] * len * 0.5];
+        sprayCard(P, b, d, len, R * 0.56, n, (v) => norm([v[0] - x, v[1] - cy + R * 0.25, v[2] - z]), SHRUB, shade(g, 0.8), g, sw * 0.4, sw * 0.7, flip());
       }
     }
     P.c = base; P.swayK = 0;
     return;
   }
-  // the core: a dark leafy heart, then leaves: sprays fanning up and out of it for a
-  // mound, blades for a spiky one
-  const crown = { x, y: y + Hh * 0.45, z, rx: R, ry: Hh * 0.55, rz: R, k: 0.8 };
-  P.L = [0, 0, 12];
-  P.clump(x, y + Hh * 0.4, z, R * 0.62, Hh * 0.42, R * 0.62, 0, 0.25, (o.seed ?? 1) * 7,
-    (h, rr) => shade(greens[Math.floor(rr() * greens.length)], 0.66 + rr() * 0.25), crown);
-  P.L = null;
+  // soft normals: round the plant's own middle
+  const nrm = (v) => norm([v[0] - x, (v[1] - y) * 0.8 + 0.06, v[2] - z]);
+  /** A spray out of the crown at angle a, el up from level, reaching to about R out and Hh up. */
+  const spray = (kind, a, el, k, wide, c0, c1, off = 0.06) => {
+    const ca = Math.cos(a), sa = Math.sin(a), ce = Math.cos(el), se = Math.sin(el);
+    const d = [ca * ce, se, sa * ce];
+    const len = Math.min(R / Math.max(0.3, ce), Hh * 1.12 / Math.max(0.2, se)) * k;
+    // facing up and out, rolled a little: it shows from the side and from above
+    const f = [-ca * se + (r() - 0.5) * 0.9, ce + 0.25, -sa * se + (r() - 0.5) * 0.9];
+    sprayCard(P, [x + ca * R * off, y - 0.015, z + sa * R * off], d, len, len * wide, f, nrm, kind, c0, c1, 0.001, sw, flip());
+  };
+  const rot = r() * 6.28;
+  const bl = o.blooms && (o.flowers ?? 5) > 0 ? o.blooms : null;
+  const petal = bl ? petalOf(bl[Math.floor(r() * bl.length)]) : null;
   if (shape === 'spiky') {
-    const nl = lod ? 4 : 11;
-    for (let i = 0; i < nl; i++) {
-      const a = i * GOLDEN * 1.7 + r() * 0.5;
-      const el = 0.9 + r() * 0.5;
-      const ca = Math.cos(a), sa = Math.sin(a);
-      const dir = norm([ca * Math.cos(el), Math.sin(el), sa * Math.cos(el)]);
-      const b = [x + ca * R * 0.15, y + Hh * (0.25 + r() * 0.35), z + sa * R * 0.15];
-      const n = norm([-dir[0] * Math.sin(el) * 0.6, Math.cos(el) * 0.8 + 0.3, -dir[2] * Math.sin(el) * 0.6]);
-      const L = Hh * 0.9 * (0.75 + r() * 0.4);
-      P.color(shade(greens[Math.floor(r() * greens.length)], 0.85 + 0.35 * Math.sin(el)));
-      leaf(P, b, dir, n, L, L * 0.09, sw);
+    // a fountain of strap leaves out of a low skirt of something finer
+    const n = lod ? 2 : 5;
+    for (let i = 0; i < n; i++) {
+      const g = green(0.95 + 0.35 * r());
+      spray(STRAP, rot + i * 2.4, i ? 0.95 + 0.3 * r() : 1.35, 0.92 + 0.1 * r(), 0.36, shade(g, 0.5), g);
     }
-  } else if (!lod) {
-    const rot = r() * 6.28;
-    for (let i = 0; i < 4; i++) {
-      const a = rot + i * 1.62 + r() * 0.4, el = 0.55 + 0.75 * r();
-      const d = [Math.cos(a) * Math.cos(el), Math.sin(el), Math.sin(a) * Math.cos(el)];
-      const g = shade(greens[Math.floor(r() * greens.length)], 0.95 + 0.3 * r());
-      const len = Math.min(R * 0.85 / Math.max(0.4, Math.cos(el)), Hh * 1.05 / Math.sin(el));
-      sprayCard(P, [x, y + Hh * 0.08, z], d, len, R * 0.55, [-d[0] * 0.8 + (r() - 0.5), 0.7, -d[2] * 0.8 + (r() - 0.5)],
-        (v) => norm([v[0] - x, (v[1] - y) * 0.8 + 0.05, v[2] - z]), 2, shade(g, 0.45), g, 0.001, sw, r() < 0.5 ? 1 : -1);
+    for (let i = 0; i < (lod ? 1 : 3); i++) {
+      const g = green(0.8 + 0.3 * r());
+      spray(SHRUB, rot + 1 + i * 2.1, 0.45 + 0.25 * r(), 0.8, 0.5, shade(g, 0.5), g);
+    }
+  } else {
+    const kind = o.leaf ?? ['geranium', 'shrub', 'lavender', 'shrub'][(o.seed ?? 1) & 3];
+    if (kind === 'lavender' && bl) {
+      const n = lod ? 3 : 8;
+      for (let i = 0; i < n; i++) {
+        const g = shade(LAVENDER_BLUE, 0.75 + 0.4 * r());
+        spray(LAVENDER, rot + i * GOLDEN, i < n / 3 ? 1.25 + 0.2 * r() : 0.8 + 0.35 * r(), 0.95 + 0.15 * r(), 0.36, g, g, 0.16);
+      }
+    } else {
+      const leafKind = kind === 'geranium' ? GERANIUM : SHRUB, n = lod ? 3 : 7;
+      for (let i = 0; i < n; i++) {
+        const g = green(0.85 + 0.45 * r()), up = i < n * 0.3;
+        spray(leafKind, rot + i * GOLDEN, up ? 1.0 + 0.4 * r() : 0.35 + 0.5 * r(), up ? 0.85 : 0.95, 0.52, shade(g, 0.42), g);
+      }
+      if (bl) {
+        const m = lod ? 1 : Math.min(4, Math.ceil((o.flowers ?? 5) * 0.6));
+        for (let i = 0; i < m; i++) {
+          const c = shade(petal, 0.8 + 0.25 * r());
+          spray(POSY, rot + 0.7 + i * GOLDEN, 1.12 + 0.35 * r(), 1.1 + 0.12 * r(), 0.28, c, c, 0.12 + 0.4 * r());
+        }
+      }
     }
   }
-  // flowers on stems, above the leaves
-  if (o.blooms && (o.flowers ?? 5) > 0) {
-    const nf = lod ? Math.min(2, o.flowers ?? 5) : Math.min(4, o.flowers ?? 5);
-    const bl = o.blooms;
-    const c1 = bl[Math.floor(r() * bl.length)], c2 = r() < 0.6 ? c1 : bl[Math.floor(r() * bl.length)];
-    for (let i = 0; i < nf; i++) {
-      const a = r() * 6.28, d = R * (0.1 + r() * 0.65);
-      const fx = x + Math.cos(a) * d, fz = z + Math.sin(a) * d, fy = y + Hh * (0.8 + r() * 0.35);
-      P.swayK = sw;
-      if (!lod) {
-        P.color(shade(greens[0], 0.85));
-        stem(P, [x + Math.cos(a) * d * 0.3, y + Hh * 0.35, z + Math.sin(a) * d * 0.3], [fx, fy, fz], 0.012, [Math.cos(a), 0.2, Math.sin(a)]);
-      }
-      const up = norm([Math.cos(a) * 0.35 * d / R, 1, Math.sin(a) * 0.35 * d / R]);
-      const fr = (o.bloomR ?? 0.055) * (0.8 + r() * 0.4);
-      flower(P, [fx, fy, fz], up, fr, i % 2 ? c1 : c2, EYES[Math.floor(r() * EYES.length)], r() * 6);
-      if (!lod && r() < 0.25) flower(P, [fx + 0.03, fy - 0.04, fz - 0.03], up, fr * 0.8, i % 2 ? c2 : c1, EYES[0], r() * 6);
-    }
+  if (o.trail && !lod) {
+    const [tx, tz] = o.trail;
+    // a low skirt hiding the soil, then the vines
+    for (let i = 0; i < 3; i++) { const g = green(0.8 + 0.4 * r()); spray(SHRUB, rot + 0.5 + i * 2.09, 0.2 + 0.2 * r(), 1.2, 0.55, shade(g, 0.6), g); }
+    const q = o.lip ?? R * 0.6;
+    for (let i = 0; i < 2; i++) trail(P, x + tx * q - tz * (i - 0.5 + (r() - 0.5) * 0.5) * R * 1.1, y + 0.03, z + tz * q + tx * (i - 0.5 + (r() - 0.5) * 0.5) * R * 1.1, tx, tz, 0.26 + 0.18 * r(), green(1.1 + 0.4 * r()), r, sw * 0.5);
   }
   P.c = base; P.swayK = 0;
 }
 
+/** A petal colour brought down to what a real petal reflects on a dull evening. */
+function petalOf(c) {
+  const l = (c[0] + c[1] + c[2]) / 3;
+  return c.map((v) => Math.min(0.62, (v * 0.76 + l * 0.24) * 0.85));
+}
+
+/** A vine hanging from an edge at x, y, z, outward (nx, nz), len long. 4 triangles. */
+export function trail(P, x, y, z, nx, nz, len, col, r, sway = 0.02) {
+  const lean = (r() - 0.5) * 0.7, d = norm([nx * 0.22 - nz * lean, -1, nz * 0.22 + nx * lean]);
+  sprayCard(P, [x, y, z], d, len, len * 0.34, [nx, 0.25, nz], () => norm([nx, 0.5, nz]), VINE, shade(col, 0.75), col, 0.001, sway, r() < 0.5 ? 1 : -1);
+}
+
 /**
- * The plants in a window flower box: low leafy mounds along it, leaves trailing
- * over the front lip, and blossoms in one or two colours. Box frame: centre
- * (x, y top of the soil, z), along (ex, ez), out (nx, nz), half length hl.
+ * The plants in a window flower box: leafy sprays along it, vines trailing over the front
+ * lip, and flowers in one or two colours. Box frame: centre (x, y top of the soil, z),
+ * along (ex, ez), out (nx, nz), half length hl.
  */
 export function boxPlants(P, x, y, z, ex, ez, nx, nz, hl, seed, fa, fb, lod = 0, greens = LEAF_GREENS) {
   const r = mulberry32((seed * 2654435761 + 7) >>> 0);
   const base = P.c;
   P.s = [0, r() * 6.28];
-  // sprays standing up out of the box and spilling over its front lip
-  for (let i = 0; i < (lod ? 3 : 6); i++) {
-    const dn = i % 3 === 1, o = ((i + 0.5) / (lod ? 3 : 6) - 0.5) * 1.7 * hl;
-    const lean = (r() - 0.5) * 0.9;
-    const d = norm([nx * (dn ? 0.9 : 0.35) + ex * lean, dn ? -0.35 : 0.8, nz * (dn ? 0.9 : 0.35) + ez * lean]);
-    const g = shade(natural(greens[Math.floor(r() * greens.length)]), 1.0 + r() * 0.4);
-    sprayCard(P, [x + ex * o + nx * 0.02, y + (dn ? 0.1 : -0.03), z + ez * o + nz * 0.02], d, dn ? 0.34 : 0.3 + 0.08 * r(), hl * (lod ? 0.42 : 0.32) + 0.06, [nx, dn ? 0.9 : 0.3, nz],
-      () => norm([nx, 0.9, nz]), 2, shade(g, 0.6), g, 0.001, 0.04, r() < 0.5 ? 1 : -1);
+  const flip = () => (r() < 0.5 ? 1 : -1);
+  const green = (k) => shade(natural(greens[Math.floor(r() * greens.length)]), k);
+  const up = norm([nx * 0.6, 0.9, nz * 0.6]), soft = () => up;
+  const leafKind = seed & 1 ? GERANIUM : SHRUB;
+  // n sprays evenly along the box, leaning out by `out`
+  const row = (kind, n, out, len, wide, y0, colour, k0) => {
+    for (let i = 0; i < n; i++) {
+      const o = ((i + 0.3 + 0.4 * r()) / n - 0.5) * 1.8 * hl, lean = (r() - 0.5) * 0.7;
+      const d = norm([nx * out + ex * lean, 1, nz * out + ez * lean]), l = len * (0.85 + 0.3 * r());
+      const c = colour();
+      sprayCard(P, [x + ex * o + nx * 0.03, y + y0, z + ez * o + nz * 0.03], d, l, l * wide, [nx + ex * (r() - 0.5), 0.45, nz + ez * (r() - 0.5)],
+        soft, kind, shade(c, k0), c, 0.001, 0.035, flip());
+    }
+  };
+  row(leafKind, lod ? 3 : 4, 0.55, 0.3, lod ? 0.6 : 0.56, -0.03, () => green(0.95 + 0.4 * r()), 0.45);
+  const n = lod ? 2 : 3;
+  for (let i = 0; i < n; i++) {
+    const o = ((i + 0.2 + 0.6 * r()) / n - 0.5) * 1.8 * hl;
+    trail(P, x + ex * o + nx * 0.16, y + 0.06, z + ez * o + nz * 0.16, nx, nz, 0.3 + 0.14 * r(), green(1 + 0.35 * r()), r);
   }
-  const nf = lod ? 2 : 5;
-  for (let i = 0; i < nf; i++) {
-    const o = (r() - 0.5) * 1.8 * hl;
-    const up = norm([nx * 0.45 + (r() - 0.5) * 0.3, 1, nz * 0.45 + (r() - 0.5) * 0.3]);
-    flower(P, [x + ex * o + nx * (r() * 0.08), y + 0.2 + r() * 0.1, z + ez * o + nz * (r() * 0.08)], up, 0.05 + r() * 0.025, r() < 0.5 ? fa : fb, EYES[0], r() * 6);
-  }
+  row(POSY, lod ? 2 : 4, 0.4, 0.34, lod ? 0.42 : 0.34, 0, () => shade(petalOf(r() < 0.5 ? fa : fb), 0.8 + 0.25 * r()), 1);
   P.c = base; P.swayK = 0;
 }
 
@@ -605,7 +664,7 @@ export function hedge(P, x, y, z, ax, az, ha, hb, h, seed, lod = 0) {
   P.L = L;
   const top = y + h - 0.05, sh = top - 0.13, wa = ha - 0.05, wb = hb - 0.05, na = wa - 0.12, nb = wb - 0.12;
   const at = (p, q, py) => [x + ax * p + bx * q, py, z + az * p + bz * q];
-  const lo = shade(base, 0.8), hi = shade(base, 1.3);
+  const lo = shade(base, 1.1), hi = shade(base, 1.75);
   P.swayK = 0;
   for (const [p0, q0, p1, q1, n] of [[-1, 1, 1, 1, [bx, bz]], [1, -1, -1, -1, [-bx, -bz]], [1, 1, 1, -1, [ax, az]], [-1, -1, -1, 1, [-ax, -az]]]) {
     const nf = norm([n[0], 0.12, n[1]]), nu = norm([n[0], 1.3, n[1]]);
@@ -633,7 +692,7 @@ export function hedge(P, x, y, z, ax, az, ha, hb, h, seed, lod = 0) {
       const d = norm([bx * s * 0.55 + ax * lean, 1, bz * s * 0.55 + az * lean]);
       const g1 = shade(g[Math.floor(r() * g.length)], 1.1 + 0.4 * r());
       const nn = low ? norm([bx * s, 0.35, bz * s]) : norm([bx * s * 0.6, 1, bz * s * 0.6]);
-      sprayCard(P, b, d, low ? 0.46 : 0.42, 0.3, [bx * s, 0.2, bz * s], () => nn, 2, shade(g1, 0.6), g1, 0.001, 0.025, r() < 0.5 ? 1 : -1);
+      sprayCard(P, b, d, low ? 0.42 : 0.38, 0.25, [bx * s, 0.2, bz * s], () => nn, SHRUB, shade(g1, 0.6), g1, 0.001, 0.025, r() < 0.5 ? 1 : -1);
     }
   }
   // the ends and the top
@@ -641,13 +700,13 @@ export function hedge(P, x, y, z, ax, az, ha, hb, h, seed, lod = 0) {
     for (let i = 0; i < 3; i++) {
       const q = (i - 1) * hb * 0.6, d = norm([ax * e * 0.5 + bx * (r() - 0.5) * 0.8, 1, az * e * 0.5 + bz * (r() - 0.5) * 0.8]);
       const nn = norm([ax * e, 0.6, az * e]), g1 = shade(g[Math.floor(r() * g.length)], 1.1 + 0.4 * r());
-      sprayCard(P, at(e * (ha - 0.08), q, y + h * (i === 1 ? 0.2 : 0.55)), d, 0.44, 0.28, [ax * e, 0.2, az * e], () => nn, 2, shade(g1, 0.6), g1, 0.001, 0.025, i & 1 ? 1 : -1);
+      sprayCard(P, at(e * (ha - 0.08), q, y + h * (i === 1 ? 0.2 : 0.55)), d, 0.4, 0.24, [ax * e, 0.2, az * e], () => nn, SHRUB, shade(g1, 0.6), g1, 0.001, 0.025, i & 1 ? 1 : -1);
     }
   }
   for (let i = 0; i < n; i++) {
     const g1 = shade(g[Math.floor(r() * g.length)], 1.2 + 0.4 * r()), a = r() * 6.28;
     const d = norm([Math.cos(a) * 0.9, 0.8, Math.sin(a) * 0.9]);
-    sprayCard(P, at(((i + 0.5) / n - 0.5) * 2 * na, (r() - 0.5) * nb, top - 0.12), d, 0.32, 0.26, [r() - 0.5, 0.6, r() - 0.5], () => up, 2, shade(g1, 0.7), g1, 0.001, 0.025, i & 1 ? 1 : -1);
+    sprayCard(P, at(((i + 0.5) / n - 0.5) * 2 * na, (r() - 0.5) * nb, top - 0.12), d, 0.3, 0.22, [r() - 0.5, 0.6, r() - 0.5], () => up, SHRUB, shade(g1, 0.7), g1, 0.001, 0.025, i & 1 ? 1 : -1);
   }
   P.swayK = 0;
 }

@@ -11,7 +11,7 @@ import { SPECIES, speciesOf, buildTree, plant, pottedPlant, boxPlants, hedge, fl
 import { buildStreetProp } from '../../src/world/streetProps.js';
 import { createLife } from '../../src/world/life.js';
 import { createMaterials } from '../../src/world/materials.js';
-import { leafAtlas, LEAF_ATLAS_SIZE } from '../../src/world/leafAtlas.js';
+import { leafAtlas, plantAtlas, LEAF_ATLAS_SIZE } from '../../src/world/leafAtlas.js';
 import { LEAF_GLSL } from '../../src/world/shaders/foliage.js';
 
 const T = (kind, seed, extra = {}) => ({ x: 10, y: 0, z: -20, h: 9, r: 3.2, kind, seed, ...extra });
@@ -161,6 +161,21 @@ describe('flora: trees', () => {
       expect(c0).toBeGreaterThan(0.15);
       expect(c0).toBeLessThan(0.7);
       for (const lv of [1, 2, 3, 4, 5]) expect(Math.abs(cover(lv, cx, cy) - c0)).toBeLessThan(0.08);
+    }
+  });
+
+  it('the plant atlas has every cell drawn, and green stalks under coloured petals', () => {
+    const t = plantAtlas(), N = LEAF_ATLAS_SIZE, { data } = t.mipmaps[0];
+    expect(plantAtlas()).toBe(t);
+    for (const [cx, cy, w, blooms] of [[0, 0, 2, 0], [2, 0, 2, 0], [0, 1, 1, 0], [1, 1, 1, 1], [2, 1, 1, 1], [3, 1, 1, 0]]) {
+      let n = 0, green = 0, lit = 0;
+      for (let y = cy * N / 2; y < (cy + 1) * N / 2; y++) for (let x = cx * N / 4; x < (cx + w) * N / 4; x++) {
+        const o = (y * N + x) * 4;
+        if (data[o + 3] > 127) { n++; if (data[o] < 51) green++; else lit++; }
+      }
+      expect(n / (w * N * N / 8)).toBeGreaterThan(0.12);
+      expect(lit).toBeGreaterThan(200);
+      if (blooms) expect(green).toBeGreaterThan(200);
     }
   });
 
