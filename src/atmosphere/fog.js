@@ -81,6 +81,8 @@ export function installFog() {
   #ifdef FOG_EXP2
     float atmoD = fogDensity * atmoH;
     float fogFactor = 1.0 - exp( - atmoD * atmoD * vFogDepth * vFogDepth );
+    // the haze closes before the streamed city ends (world STREAM_RADIUS 660 m)
+    if ( fogHeight.x > 0.0 ) fogFactor = max( fogFactor, smoothstep( 260.0, 640.0, length( vFogView.xz ) ) );
   #else
     float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
   #endif
@@ -94,6 +96,19 @@ export function installFog() {
   gl_FragColor.rgb = mix( gl_FragColor.rgb, atmoFogCol, fogFactor );
 #endif
 `;
+
+  // Sky occlusion: the sky light (IBL, hemisphere) reaches the bottom of a street
+  // canyon through a narrow slot. Every fogged standard material darkens its
+  // indirect light toward the street, by world height; no texture, no extra pass.
+  ShaderChunk.aomap_fragment = /* glsl */`
+#if defined( USE_FOG ) && defined( STANDARD )
+  if ( fogHeight.x > 0.0 ) {
+    float atmoSky = mix( 0.5, 1.0, smoothstep( -2.0, 26.0, vFogView.w ) );
+    reflectedLight.indirectDiffuse *= atmoSky;
+    reflectedLight.indirectSpecular *= mix( atmoSky, 1.0, 0.35 );
+  }
+#endif
+` + ShaderChunk.aomap_fragment;
 
   Object.assign(UniformsLib.fog, fogUniforms);
   for (const lib of Object.values(ShaderLib)) {

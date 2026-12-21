@@ -70,6 +70,18 @@ void main() {
     outCol = sRGBTransferOETF(outCol);
   #endif
 
+  // Grade (display space): AgX comes out soft and a little grey. A gentle S-curve,
+  // cool shadows against warm highlights, and some colour back.
+  {
+    vec3 c = clamp(outCol.rgb, 0.0, 1.0);
+    c = mix(c, c * c * (3.0 - 2.0 * c), 0.42);
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(vec3(l), c, 1.2);
+    c += vec3(-0.012, 0.0, 0.018) * (1.0 - smoothstep(0.0, 0.45, l));
+    c += vec3(0.016, 0.005, -0.014) * smoothstep(0.45, 1.0, l);
+    outCol.rgb = clamp(c, 0.0, 1.0);
+  }
+
   // Vignette (aspect-correct, soft).
   vec2 p = (vUv - 0.5) * vec2(uResolution.x / uResolution.y, 1.0);
   float v = smoothstep(1.05, 0.25, length(p));

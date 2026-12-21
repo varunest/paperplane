@@ -58,6 +58,13 @@ void main() {
   } else {
     col = mix(skyHorizon, skyGround, smoothstep(0.0, 0.2, -h));
   }
+#ifdef ENV_BAKE
+  // the light bake: below the horizon is the street's own dim bounce, not haze
+  if (h < 0.0) {
+    gl_FragColor = vec4(mix(fogCol * 0.55, skyGround, smoothstep(0.0, 0.12, -h)), 1.0);
+    return;
+  }
+#endif
   float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = max(mix(vec3(lum), col, 1.18), 0.0);
 
@@ -73,6 +80,11 @@ void main() {
 
   // Her glow: a warm light dome on the horizon where she is.
   if (dot(herCol, herCol) > 0.0) col += atmoHerGlow(d, herDir, herCol);
+
+#ifdef ENV_BAKE
+  gl_FragColor = vec4(max(col, 0.0), 1.0);
+  return;
+#endif
 
   // Sun disk + tight halo (HDR), hidden below the horizon line.
   float cosA = dot(d, sunDir);

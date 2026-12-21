@@ -19,7 +19,7 @@ class FinalPass extends Pass {
       uScatter: { value: 0 },
       uScatterTint: { value: new THREE.Color(1, 1, 1) },
       uVignette: { value: 0.28 },
-      uGrain: { value: 0.035 },
+      uGrain: { value: 0.016 },
       uTime: { value: 0 },
       uResolution: { value: new THREE.Vector2(1, 1) },
       toneMappingExposure: { value: 1 },

@@ -12,6 +12,7 @@ import { createClouds } from './clouds.js';
 import { createLights } from './lights.js';
 import { createPost } from './post.js';
 import { createQuality } from './quality.js';
+import { createEnvironment } from './environment.js';
 import { createHerGlow } from './herGlow.js';
 
 const smooth = THREE.MathUtils.smoothstep;
@@ -19,11 +20,12 @@ const smooth = THREE.MathUtils.smoothstep;
 export function createAtmosphere(renderer, scene, camera) {
   installFog(); // patch fog chunks before any material compiles
 
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = THREE.AgXToneMapping;
   scene.background = new THREE.Color();
   scene.fog = new THREE.FogExp2(0xffffff, 0.003);
 
   const sky = createSky();
+  const environment = createEnvironment(renderer, scene, sky.uniforms);
   const clouds = createClouds();
   scene.add(sky.mesh, clouds.mesh);
   const lights = createLights(renderer, scene);
@@ -54,7 +56,7 @@ export function createAtmosphere(renderer, scene, camera) {
       // Warm in-scatter toward the sun: strong at golden hour, a faint
       // afterglow at blue hour. Shared by fog, sky and clouds.
       const golden = 1 - smooth(p, 0.2, 0.85);
-      const sunK = Math.min(1, palette.sunIntensity / 2.2);
+      const sunK = Math.min(1, palette.sunIntensity / 3);
       scatter.copy(palette.sunColor).multiplyScalar((0.08 + 0.34 * golden) * (0.35 + 0.65 * sunK));
 
       // Fog.
@@ -64,7 +66,7 @@ export function createAtmosphere(renderer, scene, camera) {
       fogUniforms.fogSunDir.value.copy(sunDir);
       fogUniforms.fogSunColor.value.set(scatter.r, scatter.g, scatter.b);
       // height fog: lighter at golden hour so the first few hundred metres keep their depth
-      fogUniforms.fogHeight.value.set(0.42 + 0.18 * smooth(p, 0.1, 0.5), 30, 0);
+      fogUniforms.fogHeight.value.set(0.5 + 0.15 * smooth(p, 0.1, 0.5), 34, 0);
 
       // Her glow: sky dome + fog share one direction and color.
       herGlow.update(palette, camPos, dt, sky.uniforms.herDir.value, herCol);
@@ -73,6 +75,7 @@ export function createAtmosphere(renderer, scene, camera) {
       fogUniforms.fogHerColor.value.set(herCol.r, herCol.g, herCol.b);
 
       sky.update(palette, sunDir, scatter, camPos, dt);
+      environment.update(palette);
       clouds.update(palette, sunDir, scatter, camPos, dt);
       lights.update(palette, lightDir, focusPos ?? camPos, camera);
 
@@ -119,6 +122,6 @@ export function createAtmosphere(renderer, scene, camera) {
       herGlow.setTarget(pos);
     },
     /** Debug handle (not part of the contract). */
-    debug: { post, lights, sky, clouds, quality, applyQuality, herGlow },
+    debug: { environment, post, lights, sky, clouds, quality, applyQuality, herGlow },
   };
 }
