@@ -229,6 +229,8 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
     dispose();
     throw e;
   }
+  // the main bodies ground themselves with a shadow (small parts are below the shadow map's resolution)
+  group.traverse((o) => { if (o.isMesh && o.material === material && o.geometry.attributes.position.count > 2500) o.castShadow = true; });
   group.visible = true;
   director.capture(Math.max(2, camera.position.distanceTo(L)));
   planeCtl.take();
@@ -243,12 +245,12 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
     d.root.rotation.y = 0.18;
     // his spot: a striped woven doormat, a water bowl and a well-loved tennis ball
     const mat = [
-      detail(box([1.05, 0.012, 0.62], 0xb78a5a, [-0.08, 0.006, -0.03]), D.WEAVE, 0.9, 14, 8),
-      detail(box([1.07, 0.013, 0.05], 0x8a4f3e, [-0.08, 0.007, 0.27]), D.WEAVE, 0.8, 14, 1),
-      detail(box([1.07, 0.013, 0.05], 0x8a4f3e, [-0.08, 0.007, -0.33]), D.WEAVE, 0.8, 14, 1),
+      detail(box([1.05, 0.012, 0.62], 0x9a7f58, [-0.08, 0.006, -0.03]), D.WEAVE, 0.9, 14, 8),
+      detail(box([1.07, 0.013, 0.05], 0x6e4238, [-0.08, 0.007, 0.27]), D.WEAVE, 0.8, 14, 1),
+      detail(box([1.07, 0.013, 0.05], 0x6e4238, [-0.08, 0.007, -0.33]), D.WEAVE, 0.8, 14, 1),
       lathe([[0, 0], [0.09, 0], [0.11, 0.05], [0.105, 0.055], [0.085, 0.012], [0, 0.012]], 0x9aa7b4, { pos: [0.55, 0, -0.32], seg: 24 }),
-      cyl(0.088, 0.088, 0.004, 0xbfd6e0, { pos: [0.55, 0.04, -0.32], seg: 24 }),
-      ell([0.035, 0.035, 0.035], 0xd6e05a, [0.5, 0.035, 0.24]),
+      cyl(0.088, 0.088, 0.004, 0x5d6a70, { pos: [0.55, 0.04, -0.32], seg: 24 }),
+      ell([0.035, 0.035, 0.035], 0xb9bf4a, [0.5, 0.035, 0.24]),
       torus(0.034, 0.0035, 0xf4f1e6, { pos: [0.5, 0.035, 0.24], rot: [0.6, 0.3, 0], scale: [1, 0.6, 1] }),
     ];
     for (let i = 0; i < 10; i++) {   // the mat's fringe
@@ -1018,7 +1020,7 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
     yield;
     for (const sx of [-1, 1]) {
       const cx = sx * 0.66, cz = -0.12;
-      parts.push(detail(cyl(0.2, 0.2, 0.035, 0xc8945a, { pos: [cx, 0.46, cz], seg: 28 }), D.WEAVE, 0.9, 16, 2));
+      parts.push(detail(cyl(0.2, 0.2, 0.035, 0xa98354, { pos: [cx, 0.46, cz], seg: 28 }), D.WEAVE, 0.9, 16, 2));
       parts.push(torus(0.2, 0.012, 0x9a6a3e, { pos: [cx, 0.478, cz], rot: [Math.PI / 2, 0, 0], tseg: 32 }));
       for (const [dx, dz] of [[0.14, 0.14], [-0.14, 0.14], [0.14, -0.14], [-0.14, -0.14]]) {
         parts.push(limb([cx + dx * 1.1, 0, cz + dz * 1.1], [cx + dx * 0.8, 0.45, cz + dz * 0.8], 0.012, iron, 6));
@@ -1037,7 +1039,7 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
 
     // steam: soft sprites rising from both cups
     const steamTex = softDotTexture();
-    const steamMat = new THREE.MeshBasicMaterial({ map: steamTex, transparent: true, opacity: 0.16, depthWrite: false });
+    const steamMat = new THREE.MeshBasicMaterial({ map: steamTex, transparent: true, opacity: 0.035, depthWrite: false });
     extraMaterials.push(steamMat);
     owner.textures = [steamTex];
     const steamGeo = new THREE.PlaneGeometry(0.15, 0.15);
@@ -1070,7 +1072,7 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
         const k = ((time * 0.33 + i / S) % 1);
         const blow = land > 0 ? Math.exp(-land * 1.6) * 0.18 : 0;
         pp.set(c.x + Math.sin(time * 1.3 + i * 1.7 + k * 4) * 0.025 * k + blow * k, c.y + k * 0.3, c.z + Math.cos(time + i + k * 3) * 0.012 * k);
-        sc.setScalar(Math.sin(k * Math.PI) * (0.45 + k * 0.9));
+        sc.setScalar(Math.sin(k * Math.PI) * (0.5 + k * 1.6));
         roll.setFromAxisAngle(FWD, i + time * 0.3 * (i % 2 ? 1 : -1));
         steam.setMatrixAt(i, m4.compose(pp, _q.copy(camQ).multiply(roll), sc));
       }

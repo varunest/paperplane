@@ -320,7 +320,7 @@ vec3 ppDeform( vec3 q ) {
 `;
 
 const PAPER_PARS = /* glsl */`
-uniform sampler2D uSheet; uniform sampler2D uNoise; uniform float uCrumple;
+uniform sampler2D uSheet; uniform sampler2D uNoise; uniform float uCrumple; uniform float uSize; uniform vec3 uLamps;
 varying vec3 vPaper; varying vec3 vRest;
 // slopes of a sheet buckled along straight folds: flat facets that meet in sharp creases
 vec3 ppFacets( vec2 q ) {
@@ -377,7 +377,7 @@ diffuseColor.rgb = mix( diffuseColor.rgb, ppInkCol, ppInk * ( ppTop ? 0.62 : 0.0
       .replace('#include <normal_fragment_maps>', `
 {
   // fibre bump, and the shallow facets of a sheet that has been folded and handled (deep once it is crumpled)
-  float ppH = ppF.g * 0.00045 + ppF.r * 0.0009 + ppN.r * 0.0026;
+  float ppH = ( ppF.g * 0.00045 + ppF.r * 0.0009 + ppN.r * 0.0026 ) * uSize;
   vec3 dpx = dFdx( vViewPosition ), dpy = dFdy( vViewPosition );
   vec3 r1 = cross( dpy, normal ), r2 = cross( normal, dpx );
   float det = dot( dpx, r1 );
@@ -405,6 +405,11 @@ vec3 ppThrough = exp( - ppLayers * vec3( 0.5, 0.64, 0.86 ) ) * ( 1.0 - 0.45 * pp
 #if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_CUBE_UV )
 irradiance += getIBLIrradiance( - geometryNormal ) * ppThrough * 0.8;
 #endif`);
+    // after dusk: the glow of the lamps and lit windows, which are not lights in the scene
+    // (the same warm key the people get, see story/characterMaterial.js)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `float ppKey = 0.5 + 0.5 * dot( normal, normalize( vec3( 0.45, 0.8, 0.4 ) ) );
+outgoingLight += diffuseColor.rgb * uLamps * ( ppKey * ppKey * ppKey + 0.2 * ppThrough );
+#include <opaque_fragment>`);
     sh.fragmentShader = sh.fragmentShader.replace('uniform sampler2D uSheet;', 'uniform vec3 ppPlaneX; uniform vec3 ppPlaneZ; uniform sampler2D uSheet;');
   };
   mat.customProgramCacheKey = () => 'letter-paper';
@@ -417,7 +422,7 @@ export function createPlaneMesh() {
   group.name = 'plane';
   const geo = sheetGeometry();
   const uniforms = {
-    uFlex: { value: new THREE.Vector4() }, uRipple: { value: new THREE.Vector2() }, uCrumple: { value: 0 },
+    uFlex: { value: new THREE.Vector4() }, uRipple: { value: new THREE.Vector2() }, uCrumple: { value: 0 }, uSize: { value: 1 }, uLamps: { value: new THREE.Color(0, 0, 0) },
     uSunWorld: { value: new THREE.Vector3(0, 0.3, -1).normalize() },
     ppPlaneX: { value: new THREE.Vector3(1, 0, 0) }, ppPlaneZ: { value: new THREE.Vector3(0, 0, 1) },
   };
@@ -434,6 +439,7 @@ export function createPlaneMesh() {
   paper.customDepthMaterial = depth;
   paper.onBeforeRender = () => {
     const e = paper.matrixWorld.elements;
+    uniforms.uSize.value = Math.hypot(e[8], e[9], e[10]);  // small in his hands: so is the relief of the paper
     uniforms.ppPlaneX.value.set(e[0], e[1], e[2]).normalize();
     uniforms.ppPlaneZ.value.set(e[8], e[9], e[10]).normalize();
   };
@@ -470,7 +476,8 @@ export function createPlaneMesh() {
     tipLocal.right.y = TIP[1] + (flex.lift + breathe + flex.bank + R) * SCALE;
   }
 
-  function applyPalette(palette) {
+  function applyPalette(palette, lamps) {
+    uniforms.uLamps.value.setRGB(1, 0.552, 0.254).multiplyScalar(lamps * (palette?.streetLights ?? 0)); // 0xffc48a, linear
     if (!palette?.sunColor || !Number.isFinite(palette.sunElevation)) return;
     // toward the shadow-casting light (which never sinks below 0.2 rad, see atmosphere/sky.js)
     sunFrom.sunElevation = Math.max(0.2, palette.sunElevation); sunFrom.sunAzimuth = palette.sunAzimuth;
@@ -487,13 +494,13 @@ export function createPlaneMesh() {
   }
 
   animate(0, 11, 0, 0);
-  const update = (dt, palette, { speed = 11, bank = 0, windLevel = 0 } = {}) => {
+  const update = (dt, palette, { speed = 11, bank = 0, windLevel = 0, lamps = 0.16 } = {}) => {
     animate(dt || 0, speed, bank, windLevel);
-    applyPalette(palette);
+    applyPalette(palette, lamps); // up over the roofs only a little lamplight reaches it; down with people, more
   };
   const api = {
     /** Self-driven life while someone else (story) owns the plane: flutter, palette. */
-    tick(dt, palette, { speed = 9, bank = 0, windLevel = 0.15 } = {}) { update(dt, palette, { speed, bank, windLevel }); },
+    tick(dt, palette, { speed = 9, bank = 0, windLevel = 0.15 } = {}) { update(dt, palette, { speed, bank, windLevel, lamps: 0.6 }); },
     setCrumple,
     get crumple() { return crumpleK; },
     reset() { setCrumple(0); },
