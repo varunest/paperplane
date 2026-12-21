@@ -57,7 +57,7 @@ function build() {
   const t = new DataTexture(data, N, N, RGBAFormat, UnsignedByteType);
   t.wrapS = t.wrapT = RepeatWrapping;
   t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter;
-  t.generateMipmaps = true; t.anisotropy = 4;
+  t.generateMipmaps = true; t.anisotropy = 2; // every surface takes several taps of it: 4 costs a third more and shows no more
   t.colorSpace = NoColorSpace;
   t.name = 'shared-noise';
   t.needsUpdate = true;

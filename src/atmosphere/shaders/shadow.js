@@ -81,8 +81,9 @@ export function installSunShadow() {
   if ( dot( geometryNormal, directLight.direction ) > 0.0 )
 #endif
   {
-    directLight.color *= ( directLight.visible && receiveShadow ) ? atmoSunShadow() : 1.0;
-    RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+    float atmoLit = ( directLight.visible && receiveShadow ) ? atmoSunShadow() : 1.0;
+    directLight.color *= atmoLit;
+    if ( atmoLit > 0.0 ) RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
   }
 #else
 ${loop}

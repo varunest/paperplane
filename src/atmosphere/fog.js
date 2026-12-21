@@ -38,6 +38,10 @@ export const fogUniforms = {
 // quality must not recompile the city's shaders in mid flight.
 export const atmoEco = { value: new SharedVector3(0, 0, 0) };
 
+// The sky's soft light by direction, as 9 spherical-harmonic coefficients (environment.js
+// fits them to the blurriest level of its bake; black = not fitted yet). Every lit pixel needs it, and this is cheaper than a cube lookup.
+export const atmoSH = { value: Array.from({ length: 9 }, () => new SharedVector3(0, 0, 0)) };
+
 let installed = false;
 
 export function installFog() {
@@ -130,6 +134,20 @@ export function installFog() {
 #endif
 ` + ShaderChunk.aomap_fragment;
 
+  ShaderChunk.common += /* glsl */`
+uniform vec3 atmoSH[ 9 ];
+vec3 atmoSkyLight( vec3 n ) {
+  return max( atmoSH[ 0 ] + atmoSH[ 1 ] * n.y + atmoSH[ 2 ] * n.z + atmoSH[ 3 ] * n.x
+    + atmoSH[ 4 ] * ( n.x * n.y ) + atmoSH[ 5 ] * ( n.y * n.z ) + atmoSH[ 6 ] * ( 3.0 * n.z * n.z - 1.0 )
+    + atmoSH[ 7 ] * ( n.x * n.z ) + atmoSH[ 8 ] * ( n.x * n.x - n.y * n.y ), vec3( 0.0 ) );
+}
+`;
+  const lookup = 'vec4 envMapColor = textureLod( envMap, envMapRotation * worldNormal, ENVMAP_MAX_LOD );';
+  ShaderChunk.envmap_physical_pars_fragment = ShaderChunk.envmap_physical_pars_fragment.replace(lookup, /* glsl */`
+      vec4 envMapColor = vec4( atmoSkyLight( envMapRotation * worldNormal ), 1.0 );
+      if ( atmoSH[ 0 ].y <= 0.0 ) envMapColor = textureLod( envMap, envMapRotation * worldNormal, ENVMAP_MAX_LOD ); // no fit yet
+`);
+
   // A matt surface mirrors nothing you could tell from the light that falls on it: from
   // roughness 0.85 up the reflection is that light, and the second environment lookup
   // is left to what shines (from 0.6 on slow devices).
@@ -144,12 +162,36 @@ export function installFog() {
     #endif
 `);
 
+  // Three works out the energy split between gloss and body three times over (for the hemisphere
+  // light, for the environment, and for a metal nobody asked about). Once is the same
+  // light; metals take the second round. Materials with extra lobes keep three's own.
+  ShaderChunk.lights_fragment_end = /* glsl */`
+#if defined( STANDARD ) && defined( RE_IndirectSpecular ) && ! defined( USE_CLEARCOAT ) && ! defined( USE_SHEEN ) && ! defined( USE_IRIDESCENCE ) && ! defined( USE_DIFFUSE_ROUGHNESS )
+  {
+    vec3 atmoS = vec3( 0.0 ), atmoM = vec3( 0.0 );
+    computeMultiscattering( material.dfg, material.specularColor, material.specularF90, atmoS, atmoM );
+    vec3 atmoBody = material.diffuseContribution * ( 1.0 - atmoS - atmoM );
+    if ( material.metalness > 0.0 ) {
+      vec3 atmoS1 = vec3( 0.0 ), atmoM1 = vec3( 0.0 );
+      computeMultiscattering( material.dfg, material.diffuseColor, material.specularF90, atmoS1, atmoM1 );
+      atmoS = mix( atmoS, atmoS1, material.metalness );
+      atmoM = mix( atmoM, atmoM1, material.metalness );
+    }
+    vec3 atmoE = iblIrradiance * RECIPROCAL_PI;
+    reflectedLight.indirectDiffuse += atmoBody * ( irradiance * RECIPROCAL_PI + atmoE );
+    reflectedLight.indirectSpecular += radiance * atmoS + atmoM * atmoE;
+  }
+#else
+${ShaderChunk.lights_fragment_end}
+#endif
+`;
+
   installSunShadow();
 
   ShaderChunk.common += '\nuniform vec3 atmoEco;\n#define atmoCheap atmoEco.x\n';
 
-  Object.assign(UniformsLib.fog, fogUniforms, { atmoEco });
+  Object.assign(UniformsLib.fog, fogUniforms, { atmoEco, atmoSH });
   for (const lib of Object.values(ShaderLib)) {
-    if (lib?.uniforms && 'fogColor' in lib.uniforms) Object.assign(lib.uniforms, fogUniforms, { atmoEco });
+    if (lib?.uniforms && 'fogColor' in lib.uniforms) Object.assign(lib.uniforms, fogUniforms, { atmoEco, atmoSH });
   }
 }

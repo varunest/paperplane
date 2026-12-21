@@ -141,11 +141,24 @@ function* pack(p) {
   return g;
 }
 
-/** Mesh hooks: a shadow pass draws only the triangles its map can resolve. */
+// m: past these the fine triangles, then the middling ones, are a pixel or two in the
+// haze; so small they also cost four times their size to shade
+const FINE_SEEN = 75, MID_SEEN = 150;
+const _eye = new Vector3();
+
+/** Mesh hooks: a pass draws only the triangles it can resolve. */
 export function castLarge(mesh) {
   mesh.onBeforeShadow = (renderer, object, camera, shadowCamera, geometry) => {
     const c = geometry.userData.cast;
     if (c) geometry.setDrawRange(0, shadowCamera.right > 200 ? c.far : c.near);
   };
   mesh.onAfterShadow = (renderer, object, camera, shadowCamera, geometry) => { geometry.setDrawRange(0, Infinity); };
+  mesh.onBeforeRender = (renderer, scene, camera, geometry) => {
+    const c = geometry.userData.cast;
+    _eye.setFromMatrixPosition(camera.matrixWorld);
+    if (!c?.far) return; // (nothing large in it: draw it all)
+    const d = geometry.boundingBox.distanceToPoint(_eye) * 1.73 / camera.projectionMatrix.elements[5]; // as at the usual field of view
+    if (d > FINE_SEEN) geometry.setDrawRange(0, d > MID_SEEN ? c.far : c.near);
+  };
+  mesh.onAfterRender = (renderer, scene, camera, geometry) => { geometry.setDrawRange(0, Infinity); };
 }
