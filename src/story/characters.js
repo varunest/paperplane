@@ -1815,7 +1815,11 @@ export function* createCleanerSteps(material) {
 // ------------------------------------------------------------------ animals
 /** A smooth body of revolution along +X: profile [[s, r], ...] (s along X), squashed by sy/sz; seam welded. */
 function bodyLathe(profile, hex, { seg = 32, sy = 1, sz = 1, pos = [0, 0, 0], tilt = 0, warp = null } = {}) {
-  const g = new THREE.LatheGeometry(profile.map(([s, r]) => new THREE.Vector2(Math.max(r, 1e-4), s)), seg);
+  // a smooth curve through the profile, so the outline has no corners
+  const curve = new THREE.SplineCurve(profile.map(([s, r]) => new THREE.Vector2(r, s)));
+  const pts = curve.getPoints((profile.length - 1) * 3);
+  for (const q of pts) q.x = Math.max(q.x, 1e-4);
+  const g = new THREE.LatheGeometry(pts, seg);
   g.deleteAttribute('uv'); g.deleteAttribute('normal');
   g.rotateZ(-Math.PI / 2);
   g.scale(1, sy, sz);
@@ -1844,7 +1848,7 @@ export function createBird(material, owner, opts) { return runSync(createBirdSte
 export function* createBirdSteps(material, owner, { robin = false } = {}) {
   const col = robin
     ? { body: 0x8a6d55, belly: 0xf0e2cf, breast: 0xe2874e, dark: 0x5e4a3c, neck: 0xd97a45, head: 0x8a6d55, beak: 0x2e2622, leg: 0x9a7466, legDark: 0x7a5a4e, mid: 0x7a5f4a, bar: null, eye: 0x1c1616, tail: 0x6a5240, tailTip: 0x4e3c30 }
-    : { body: 0x9aa1b5, belly: 0xa9afc0, breast: 0x8e8aa8, dark: 0x6b7186, neck: 0x6a7690, head: 0x8c93a8, beak: 0x3a3236, leg: 0xe07a6e, legDark: 0xb85a52, mid: 0xb3b9c9, bar: 0x2e3140, eye: 0xe8862e, tail: 0x8c93a8, tailTip: 0x2e3140 };
+    : { body: 0x737a8a, belly: 0x868c9a, breast: 0x6c677a, dark: 0x4c5160, neck: 0x4a5464, head: 0x5d6474, beak: 0x3a3236, leg: 0xe07a6e, legDark: 0xb85a52, mid: 0x8f95a3, bar: 0x24262f, eye: 0xe8862e, tail: 0x666c7b, tailTip: 0x24262f };
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
@@ -1857,8 +1861,9 @@ export function* createBirdSteps(material, owner, { robin = false } = {}) {
     else mixTo(c, col.breast, sstep(0.02, 0.08, x) * sstep(0.08, 0.13, y) * 0.6);
     if (!robin) mixTo(c, col.neck, sstep(0.04, 0.09, x) * sstep(0.14, 0.18, y));
     mixTo(c, col.mid, sstep(-0.1, -0.15, x) * 0.6);   // the pale rump
+    c.multiplyScalar(1 + 0.07 * Math.sin(x * 190 + Math.sin(z * 120) * 1.6) * Math.sin(z * 130 + y * 90)); // soft rows of breast feathers
   });
-  detail(trunk, D.FUR, 0.45, 3, 1);
+  detail(trunk, D.FUR, 0.85, 4, 1.6);
   if (!robin) detailFn(trunk, (x, y) => (x > 0.045 && y > 0.15 ? [0.85, D.IRID] : null));
   bp.push(trunk);
   yield;

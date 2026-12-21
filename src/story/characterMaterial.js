@@ -108,7 +108,7 @@ function detailTexture() {
   tile(3, () => {
     g.fillStyle = grey(190); g.fillRect(0, 0, 256, 256);
     g.lineCap = 'round';
-    for (let i = 0; i < 1500; i++) {
+    for (let i = 0; i < 1000; i++) {
       const x = r() * 256, y = r() * 256, a = Math.PI / 2 + (r() - 0.5) * 0.8, l = 7 + r() * 15;
       const v = r() < 0.55 ? 232 + r() * 23 : 118 + r() * 50;
       g.strokeStyle = grey(Math.round(v), 0.4 + r() * 0.4); g.lineWidth = 0.6 + r() * 1.3;

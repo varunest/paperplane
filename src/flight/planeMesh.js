@@ -49,7 +49,8 @@ function wingY(x, z) {
 }
 
 // ---------------------------------------------------------------- the sheet texture
-const SHEET = 1024;
+const SHEET = 1024;   // drawing units across the sheet
+const SHEET_PX = 512; // the texture itself
 const HEART = [0.752, 0.93]; // where the small heart is painted (planform 0..1, v down)
 // flaps, planform points per side (x mirrored): [root end z, leading edge end z]
 const FLAPS = [[0.1, 0.1], [-0.2, -0.13]];
@@ -62,7 +63,7 @@ function makeSheetTexture() {
   if (typeof document === 'undefined') return null;
   let seed = 12345;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  const layer = () => { const c = document.createElement('canvas'); c.width = c.height = SHEET; return c.getContext('2d'); };
+  const layer = () => { const c = document.createElement('canvas'); c.width = c.height = SHEET_PX; const g = c.getContext('2d'); g.scale(SHEET_PX / SHEET, SHEET_PX / SHEET); return g; };
   const N = SHEET;
   const path = (g, pts) => { g.beginPath(); pts.forEach(([x, z], i) => (i ? g.lineTo(cx(x), cy(z)) : g.moveTo(cx(x), cy(z)))); };
   const flapPts = (f, s) => [[0, NOSE - 0.02], [s * slot(f[0]), f[0]], [s * halfSpan(f[1]), f[1]], [s * 0.004, NOSE - 0.02]];
@@ -76,7 +77,7 @@ function makeSheetTexture() {
     rg.addColorStop(0, `rgba(${v},${v},${v},0.05)`); rg.addColorStop(1, `rgba(${v},${v},${v},0)`);
     t.fillStyle = rg; t.fillRect(x - r, y - r, 2 * r, 2 * r);
   }
-  for (let i = 0; i < 1500; i++) { // fibres
+  for (let i = 0; i < 800; i++) { // fibres
     const v = rnd() < 0.5 ? 245 : 120, x = rnd() * N, y = rnd() * N, a = rnd() * 6.28, l = 4 + rnd() * 12;
     t.strokeStyle = `rgba(${v},${v},${v},${0.05 + rnd() * 0.1})`; t.lineWidth = 0.8 + rnd() * 0.6;
     t.beginPath(); t.moveTo(x, y); t.quadraticCurveTo(x + Math.cos(a) * l, y + Math.sin(a) * l, x + Math.cos(a + 0.8) * l * 1.6, y + Math.sin(a + 0.8) * l * 1.6); t.stroke();
@@ -174,7 +175,7 @@ function makeSheetTexture() {
   out.fillStyle = '#000'; out.fillRect(0, 0, N, N);
   for (const [g, c] of [[t, '#f00'], [l, '#0f0'], [w, '#00f']]) {
     g.globalCompositeOperation = 'multiply'; g.fillStyle = c; g.fillRect(0, 0, N, N);
-    out.globalCompositeOperation = 'lighter'; out.drawImage(g.canvas, 0, 0);
+    out.globalCompositeOperation = 'lighter'; out.drawImage(g.canvas, 0, 0, N, N);
   }
   const tex = new THREE.CanvasTexture(out.canvas);
   tex.colorSpace = THREE.NoColorSpace; // data
