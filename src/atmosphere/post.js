@@ -1,21 +1,34 @@
-// Post chain: RenderPass (HDR, MSAA) -> UnrealBloom (reduced resolution) ->
-// FinalPass (light scatter + tone mapping/exposure + sRGB + vignette + grain).
+// Post chain: RenderPass (HDR + depth, MSAA) -> SoftBloom (reduced resolution) ->
+// FinalPass (ambient occlusion, light shafts, tone mapping, grade, grain).
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import { SoftBloomPass } from './bloom.js';
+import { createScreenLight } from './screenLight.js';
 import { finalVertex, finalFragment } from './shaders/final.js';
 
 const MAX_PIXEL_RATIO = 2;
 
 class FinalPass extends Pass {
-  constructor() {
+  constructor(camera, bloom) {
     super();
+    // the frame buffer never swaps: one HDR target is enough
+    this.needsSwap = false;
+    this.camera = camera;
+    this.bloom = bloom;
+    this.light = createScreenLight();
+    this.ao = true;
     this.uniforms = {
       tDiffuse: { value: null },
       tBloom: { value: null },
-      uSunUv: { value: new THREE.Vector2(0.5, 0.5) },
+      tShafts: { value: null },
+      tAO: { value: null },
+      tDepth: { value: null },
+      uNearFar: { value: new THREE.Vector2(0.1, 3000) },
+      uAOTexel: { value: new THREE.Vector2(1, 1) },
+      uFogDensity: { value: 0.002 },
+      uBloom: { value: 0.4 },
       uScatter: { value: 0 },
       uScatterTint: { value: new THREE.Color(1, 1, 1) },
       uVignette: { value: 0.28 },
@@ -31,20 +44,35 @@ class FinalPass extends Pass {
       fragmentShader: finalFragment,
     });
     this.fsQuad = new FullScreenQuad(this.material);
-    this.bloomTexture = null;
     this._key = null;
   }
 
-  setSize(w, h) { this.uniforms.uResolution.value.set(Math.max(1, w), Math.max(1, h)); }
+  setSize(w, h) {
+    this.uniforms.uResolution.value.set(Math.max(1, w), Math.max(1, h));
+    this.light.setSize(w, h);
+    this.uniforms.uAOTexel.value.set(1 / this.light.aoSize.x, 1 / this.light.aoSize.y);
+  }
 
   render(renderer, writeBuffer, readBuffer) {
     this.uniforms.tDiffuse.value = readBuffer.texture;
-    this.uniforms.tBloom.value = this.bloomTexture ?? readBuffer.texture;
+    this.uniforms.tBloom.value = this.bloom.texture;
+    this.uniforms.uBloom.value = this.bloom.strength;
+    const depth = readBuffer.depthTexture;
+    const ao = this.ao && !!depth;
+    if (ao) {
+      this.light.renderAO(renderer, depth, this.camera);
+      this.uniforms.tAO.value = this.light.aoTexture;
+      this.uniforms.tDepth.value = depth;
+      this.uniforms.uNearFar.value.set(this.camera.near, this.camera.far);
+    }
+    if (depth && this.uniforms.uScatter.value > 0.001) this.light.renderShafts(renderer, depth);
+    this.uniforms.tShafts.value = this.light.shaftTexture;
     this.uniforms.toneMappingExposure.value = renderer.toneMappingExposure;
-    const key = `${renderer.outputColorSpace}|${renderer.toneMapping}`;
+    const key = `${renderer.outputColorSpace}|${renderer.toneMapping}|${ao}`;
     if (key !== this._key) {
       this._key = key;
       const d = {};
+      if (ao) d.USE_AO = '';
       if (THREE.ColorManagement.getTransfer(renderer.outputColorSpace) === THREE.SRGBTransfer) d.SRGB_TRANSFER = '';
       const tm = renderer.toneMapping;
       if (tm === THREE.ACESFilmicToneMapping) d.ACES_FILMIC_TONE_MAPPING = '';
@@ -58,7 +86,7 @@ class FinalPass extends Pass {
     this.fsQuad.render(renderer);
   }
 
-  dispose() { this.material.dispose(); this.fsQuad.dispose(); }
+  dispose() { this.light.dispose(); this.material.dispose(); this.fsQuad.dispose(); }
 }
 
 // MSAA on the HDR target is costly at retina density (measured ~55 -> ~93 fps
@@ -74,6 +102,7 @@ function defaultComposer(renderer) {
   const rt = new THREE.WebGLRenderTarget(size.x * pr, size.y * pr, {
     type: THREE.HalfFloatType,
     samples: msaaSamples(2, pr),
+    depthTexture: new THREE.DepthTexture(size.x * pr, size.y * pr, THREE.UnsignedIntType),
   });
   return new EffectComposer(renderer, rt);
 }
@@ -87,18 +116,8 @@ function defaultComposer(renderer) {
 export function createPost(renderer, scene, camera, { makeComposer = defaultComposer } = {}) {
   const composer = makeComposer(renderer);
   const renderPass = new RenderPass(scene, camera);
-  const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.4, 0.55, 0.85);
-  bloom.highPassUniforms.smoothWidth.value = 0.35;
-  // Bloom runs at a fraction of the composer resolution (it is blurry anyway).
-  let bloomScale = 0.5;
-  let lastW = 1, lastH = 1;
-  const bloomSetSize = bloom.setSize.bind(bloom);
-  bloom.setSize = (w, h) => {
-    lastW = w; lastH = h;
-    bloomSetSize(Math.max(2, Math.round(w * bloomScale)), Math.max(2, Math.round(h * bloomScale)));
-  };
-  const final = new FinalPass();
-  final.bloomTexture = bloom.renderTargetsHorizontal?.[0]?.texture ?? null;
+  const bloom = new SoftBloomPass();
+  const final = new FinalPass(camera, bloom);
 
   composer.addPass(renderPass);
   composer.addPass(bloom);
@@ -106,17 +125,18 @@ export function createPost(renderer, scene, camera, { makeComposer = defaultComp
 
   let maxPr = MAX_PIXEL_RATIO;
   let level = 2;
+  let scale = 1;
   let cssW = 1, cssH = 1;
 
   function resize(w, h) {
     cssW = w; cssH = h;
-    const pr = Math.min(renderer.getPixelRatio?.() ?? 1, maxPr);
+    const pr = Math.min(renderer.getPixelRatio?.() ?? 1, maxPr) * scale;
     const samples = msaaSamples(level, pr);
     for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
       if (rt && rt.samples !== samples) { rt.samples = samples; rt.dispose(); }
     }
     composer.setPixelRatio(pr);
-    composer.setSize(w, h);
+    composer.setSize(w, h); // sizes every pass too
     final.setSize(w * pr, h * pr);
   }
 
@@ -127,11 +147,16 @@ export function createPost(renderer, scene, camera, { makeComposer = defaultComp
       final.uniforms.uTime.value = (final.uniforms.uTime.value + (dt || 0)) % 1000;
       composer.render(dt);
     },
-    /** 2 = full, 1 = reduced, 0 = minimal. */
-    setQuality(newLevel) {
+    /**
+     * 2 = full; 1 = no occlusion pass, smaller bloom, pixel ratio up to 1.5;
+     * 0 = pixel ratio 1. renderScale (0.75) is the last resort below 0.
+     */
+    setQuality(newLevel, renderScale = 1) {
       level = newLevel;
-      bloomScale = level >= 2 ? 0.5 : 0.3;
-      maxPr = level >= 1 ? MAX_PIXEL_RATIO : 1;
+      scale = renderScale;
+      final.ao = level >= 2;
+      bloom.setScale(level >= 2 ? 0.5 : 0.3);
+      maxPr = level >= 2 ? MAX_PIXEL_RATIO : level === 1 ? 1.5 : 1;
       resize(cssW, cssH);
     },
   };

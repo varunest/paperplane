@@ -3,12 +3,15 @@
 // gets them for free):
 //   * height fog: density is thicker near the street and thinner up high;
 //   * sun in-scatter: fog looking toward the low sun glows with sun color;
+//   * aerial perspective: fogColor is the air toward the sun, fogAway the cooler
+//     air on the other side of the sky;
 //   * her glow: fog toward her plaza picks up the same warm horizon glow as the sky.
 // The extra uniforms are shared objects injected into ShaderLib/UniformsLib.
 // A material that lacks them (a custom ShaderMaterial built without
 // UniformsLib.fog) reads zeros, which turns both effects off: plain FogExp2.
 import { ShaderChunk, ShaderLib, UniformsLib, Vector3 } from 'three';
-import { SCATTER_GLSL, HER_GLOW_GLSL } from './shaders/common.js';
+import { installSunShadow } from './shaders/shadow.js';
+import { SCATTER_GLSL, HER_GLOW_GLSL, AIR_GLSL } from './shaders/common.js';
 
 // A Vector3 whose clone() returns itself, so UniformsUtils.clone keeps every
 // material pointing at the same live value.
@@ -19,6 +22,10 @@ class SharedVector3 extends Vector3 {
 export const fogUniforms = {
   fogSunDir: { value: new SharedVector3(0, 0.2, -1).normalize() },
   fogSunColor: { value: new SharedVector3(0, 0, 0) },
+  // the air away from the sun (black = off: fogColor all round)
+  fogAway: { value: new SharedVector3(0, 0, 0) },
+  // lamplight and lit windows, diffused into the streets (see aomap_fragment)
+  fogCity: { value: new SharedVector3(0, 0, 0) },
   // x: height strength (0 = off), y: scale height in m, z: base height
   fogHeight: { value: new SharedVector3(0, 30, 0) },
   // her glow (see shaders/common.js HER_GLOW_GLSL); a zero color turns it off
@@ -59,6 +66,8 @@ export function installFog() {
   uniform vec3 fogSunDir;
   uniform vec3 fogSunColor;
   uniform vec3 fogHeight;
+  uniform vec3 fogAway;
+  uniform vec3 fogCity;
   uniform vec3 fogHerDir;
   uniform vec3 fogHerColor;
   #ifdef FOG_EXP2
@@ -67,6 +76,7 @@ export function installFog() {
     uniform float fogNear;
     uniform float fogFar;
   #endif
+  ${AIR_GLSL}
   ${SCATTER_GLSL}
   ${HER_GLOW_GLSL}
 #endif
@@ -82,11 +92,14 @@ export function installFog() {
     float atmoD = fogDensity * atmoH;
     float fogFactor = 1.0 - exp( - atmoD * atmoD * vFogDepth * vFogDepth );
     // the haze closes before the streamed city ends (world STREAM_RADIUS 660 m)
-    if ( fogHeight.x > 0.0 ) fogFactor = max( fogFactor, smoothstep( 260.0, 640.0, length( vFogView.xz ) ) );
+    // (not quite: the last roofs stay just darker than the painted skyline behind
+    // them, and towers stand out of the haze, which lies low)
+    if ( fogHeight.x > 0.0 ) fogFactor = max( fogFactor, ( 0.955 - 0.05 * smoothstep( 25.0, 90.0, vFogView.w ) ) * smoothstep( 250.0, 640.0, length( vFogView.xz ) ) );
   #else
     float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
   #endif
   vec3 atmoFogCol = fogColor;
+  if ( dot( fogAway, fogAway ) > 0.0 ) atmoFogCol = atmoAir( vFogView.xyz, fogSunDir, fogColor, fogAway );
   if ( dot( fogSunColor, fogSunColor ) > 0.0 ) {
     atmoFogCol += atmoSunScatter( normalize( vFogView.xyz ), fogSunDir, fogSunColor );
   }
@@ -103,12 +116,16 @@ export function installFog() {
   ShaderChunk.aomap_fragment = /* glsl */`
 #if defined( USE_FOG ) && defined( STANDARD )
   if ( fogHeight.x > 0.0 ) {
-    float atmoSky = mix( 0.5, 1.0, smoothstep( -2.0, 26.0, vFogView.w ) );
+    float atmoSky = mix( 0.55, 1.0, smoothstep( -2.0, 26.0, vFogView.w ) );
     reflectedLight.indirectDiffuse *= atmoSky;
     reflectedLight.indirectSpecular *= mix( atmoSky, 1.0, 0.35 );
+    // ...and after dusk the street lights itself: a low warm glow with no source
+    reflectedLight.indirectDiffuse += material.diffuseColor * fogCity * ( 1.0 - smoothstep( 0.0, 22.0, vFogView.w ) );
   }
 #endif
 ` + ShaderChunk.aomap_fragment;
+
+  installSunShadow();
 
   Object.assign(UniformsLib.fog, fogUniforms);
   for (const lib of Object.values(ShaderLib)) {

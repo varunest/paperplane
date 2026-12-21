@@ -7,6 +7,7 @@
 //   '{"name":"z","t":2,"pos":[x,y,z],"look":[x,y,z],"p":0.5}'  a free world camera over the title
 //        (p: palette progress 0..1; the world streams around `focus` ?? look)
 //   '{"name":"w","launch":2.5}'                           the launch cinematic, 2.5 s in
+//   "quality":0|1|2 renders at that quality tier
 //   --jobs=3 pages at a time; CHROMIUM=/path/to/chrome to use another browser
 //   add "seq":4,"every":0.25 for several stills over time (name-0, name-1, ...)
 // The page clock is stepped by hand (1/30 s a frame) and only the stills are rendered,
@@ -66,12 +67,13 @@ async function shoot(job) {
   await page.goto(url + (job.start != null ? `?start=${job.start}` : ''));
   await page.waitForFunction(() => window.__game, null, { timeout: 60000 });
   // stop drawing; keep simulating
-  await page.evaluate(() => {
+  await page.evaluate((quality) => {
     const a = window.__game.modules.atmosphere;
     a.holdQuality(1e9);
+    if (quality != null) a.debug.applyQuality(quality);
     window.__render = a.render.bind(a);
     a.render = () => {};
-  });
+  }, job.quality ?? null);
   // yields to the event loop between frames, so promises and timers run
   const run = (sec) => page.evaluate(async (n) => {
     for (let i = 0; i < n; i++) { window.__step(1000 / 30); await new Promise((r) => setTimeout(r, 0)); }

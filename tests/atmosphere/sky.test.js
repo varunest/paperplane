@@ -89,6 +89,21 @@ describe('quality auto-drop', () => {
   });
 });
 
+describe('last resort below level 0', () => {
+  it('lowers the render scale once, only after every level is spent', () => {
+    const q = createQuality({ window: 0.5, warmup: 0 });
+    const seen = [];
+    for (let i = 0; i < 5000; i++) if (q.sample(0.05)) seen.push([q.level, q.renderScale]);
+    expect(seen).toEqual([[1, 1], [0, 1], [0, 0.75]]);
+  });
+  it('reaches the composer as a smaller pixel ratio', () => {
+    const composer = mockComposer();
+    const post = createPost(mockRenderer(2), {}, {}, { makeComposer: () => composer });
+    post.setQuality(0, 0.75);
+    expect(composer.setPixelRatio).toHaveBeenLastCalledWith(0.75);
+  });
+});
+
 describe('wrapAround', () => {
   it('keeps a value within [c - half, c + half)', () => {
     expect(wrapAround(10, 0, 100)).toBeCloseTo(10);

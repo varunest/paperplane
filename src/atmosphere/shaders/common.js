@@ -15,11 +15,25 @@ float atmoHash13(vec3 p3) {
 }
 `;
 
+// The air's own colour by direction: golden toward the sun, cooler and bluer away
+// from it. The dome's horizon and the scene fog both use it, so distance looks
+// the same whether it ends in a roof or in the sky.
+export const AIR_GLSL = /* glsl */`
+float atmoSunward(vec3 dir, vec3 sunDir) {
+  float l = length(dir.xz) * length(sunDir.xz);
+  return l < 1e-4 ? 0.5 : 0.5 + 0.5 * dot(dir.xz, sunDir.xz) / l;
+}
+vec3 atmoAir(vec3 dir, vec3 sunDir, vec3 toward, vec3 away) {
+  float s = atmoSunward(dir, sunDir);
+  return mix(away, toward, s * s * (3.0 - 2.0 * s));
+}
+`;
+
 // sunCol is pre-scaled on the CPU (zero disables the term entirely).
 export const SCATTER_GLSL = /* glsl */`
 vec3 atmoSunScatter(vec3 viewDir, vec3 sunDir, vec3 sunCol) {
   float s = max(dot(viewDir, sunDir), 0.0);
-  return sunCol * (0.32 * pow(s, 5.0) + 0.55 * pow(s, 36.0));
+  return sunCol * (0.26 * pow(s, 6.0) + 0.6 * pow(s, 40.0));
 }
 `;
 
@@ -39,19 +53,5 @@ vec3 atmoHerGlow(vec3 viewDir, vec3 herDir, vec3 herCol) {
   float core = pow(c, 260.0) * exp(-max(el, 0.0) * 30.0); // a few degrees wide
   float wide = pow(c, 22.0);                              // ~20 degrees of warm haze
   return herCol * band * (0.65 * core + 0.35 * wide);
-}
-`;
-
-export const NOISE_GLSL = /* glsl */`
-float atmoNoise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(atmoHash12(i), atmoHash12(i + vec2(1.0, 0.0)), u.x),
-             mix(atmoHash12(i + vec2(0.0, 1.0)), atmoHash12(i + vec2(1.0, 1.0)), u.x), u.y);
-}
-float atmoFbm(vec2 p) {
-  float a = 0.5, s = 0.0;
-  for (int i = 0; i < 4; i++) { s += a * atmoNoise(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; }
-  return s;
 }
 `;
