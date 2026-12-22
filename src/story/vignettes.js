@@ -191,6 +191,7 @@ export function playVignetteScene(ctx, id, landing, surface, contactNormal = nul
       stepper.step(sync ? Infinity : budgetMs);
       Object.assign(stats, { frames: stepper.frames, buildWorstMs: stepper.worstMs, buildWorstStepMs: stepper.worstStepMs, totalMs: stepper.totalMs });
       if (fall) {
+        director.track(follow.pos, follow.look, follow.roll); // (building the scene took its own capture)
         fall.sample(fallT, _fp, _fq);
         planeCtl.set(_fp, _fq);
         planeCtl.crumple?.(impactCrumple(fall, fallT));

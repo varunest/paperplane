@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
+import { createStory } from '../../src/story/index.js';
 import { createFall, createFallCamera } from '../../src/story/fall.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -102,6 +103,41 @@ describe('fall camera', () => {
       }
       expect(last).toBeLessThan(0.1);
       expect(rig.pos.distanceTo(rig.endPos)).toBeLessThan(0.3);
+    });
+  }
+});
+
+describe('a crash from contact to scene', () => {
+  for (const id of ['dog', 'pigeon']) {
+    it(`${id}: neither the plane nor the camera ever halts or jumps while the scene is planned and built`, () => {
+      const world = street({
+        apartmentAnchor: () => ({ windowPos: V(0, 28, -0.15), facing: V(0, 0, -1), floorY: 26.36, sillY: 27.04 }),
+        herAnchor: () => ({ benchPos: V(4, 0.45, -2000), bagPos: V(4, 0.65, -1999.45), facing: V(-1, 0, 0) }),
+        chunks: () => [],
+      });
+      const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1.5, 0.1, 3000), plane = new THREE.Group();
+      plane.add(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.1, 1.05)));
+      scene.add(plane);
+      const at = V(0, 0.12, -80), velocity = V(0, -1.5, -11);
+      plane.position.copy(at);
+      camera.position.copy(at).add(V(0, 1.75, 5.3));
+      camera.lookAt(at.clone().add(V(0, 0.6, -5)));
+      camera.rotateZ(0.12);
+      camera.updateMatrixWorld();
+      const story = createStory(scene, camera, world, { plane, setCameraMode: () => {} });
+      story.playVignette({ position: at, surface: 'street', normal: V(0, 1, 0), velocity, id });
+      const cam = camera.position.clone(), cq = camera.quaternion.clone(), pl = plane.position.clone();
+      let cv = null, pv = null;
+      for (let i = 0; i < 150; i++) {
+        story.update(DT, null);
+        const c = camera.position.distanceTo(cam) / DT, p = plane.position.distanceTo(pl) / DT;
+        if (cv !== null) expect(Math.abs(c - cv)).toBeLessThan(1.5);
+        if (pv !== null && i > 1) expect(Math.abs(p - pv)).toBeLessThan(1.5);
+        expect(camera.quaternion.angleTo(cq)).toBeLessThan(0.05);
+        cv = c; pv = p;
+        cam.copy(camera.position); cq.copy(camera.quaternion); pl.copy(plane.position);
+      }
+      expect(story.vignette.building).toBe(false);
     });
   }
 });
