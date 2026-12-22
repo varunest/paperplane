@@ -11,6 +11,7 @@ import {
 
 export const LAUNCH_DURATION = 6.0;
 const RELEASE_T = 4.12;
+const CAM_GO = 4.25;       // the camera sets off after the plane
 const HAND_LEN = 0.3;     // plane length (m) while in his hands
 const HANDOVER_OUT = 15.5;
 const HANDOVER_DROP = 0.9;
@@ -108,7 +109,7 @@ export function createLaunch(ctx) {
   const _m = new THREE.Matrix4(), _hh = new THREE.Vector3(), _tan = new THREE.Vector3();
   const _camPos = new THREE.Vector3(), _look = new THREE.Vector3(), _q2 = new THREE.Quaternion();
   const camB = new THREE.Vector3(), camB2 = new THREE.Vector3(), head = new THREE.Vector3();
-  const _q2Vec = new THREE.Vector3();
+  const _q2Vec = new THREE.Vector3(), _toHands = new THREE.Vector3(), _toHim = new THREE.Vector3();
   const _shot = { position: new THREE.Vector3(), look: new THREE.Vector3() };
 
   function anchors() {
@@ -246,32 +247,35 @@ export function createLaunch(ctx) {
 
   function cameraAt(time) {
     const { W, F, S } = A;
-    // 0..2.7: drift in over his shoulder from the title framing, watching the fold;
-    // 2.7..3.9: a slow push while he looks out at the city;
-    // 3.95..6: follow the plane out through the open window into the chase framing.
+    // 0..2.7: drift round to his right from the title framing, watching the fold;
+    // 2.7..4.25: stand back far enough to see all of it: the look out, the wind-up, the throw;
+    // 4.25..6: follow the plane out through the open window into the chase framing.
     const shot = titleShot(A, _shot);
-    const camIn = _w.copy(W).addScaledVector(F, -1.05).addScaledVector(S, 0.32).addScaledVector(UP, 0.32);
-    camB2.copy(W).addScaledVector(F, -0.82).addScaledVector(S, 0.34).addScaledVector(UP, 0.36);
-    const hands = planeCtl.plane.position;
+    const camIn = _w.copy(W).addScaledVector(F, -1.15).addScaledVector(S, 0.5).addScaledVector(UP, 0.3);
+    camB2.copy(W).addScaledVector(F, -1.42).addScaledVector(S, 0.66).addScaledVector(UP, 0.3);
+    const p = planeCtl.plane.position;
 
-    const d = easeInOutSine(segment(time, 0, 2.7));
-    _camPos.lerpVectors(shot.position, camIn, d);
-    _camPos.lerp(camB2, smoother(segment(time, 2.6, 3.9)));
-    // look: the city, then down at the letter in his hands, then out again
+    _camPos.lerpVectors(shot.position, camIn, easeInOutSine(segment(time, 0, 2.7)));
+    _camPos.lerp(camB2, smoother(segment(time, 2.3, 3.8)));
+    // look: the city, then the letter in his hands, then him against the evening
     _look.copy(shot.look);
-    _look.lerp(hands, 0.55 * smoother(segment(time, 0.5, 2.2)) * (1 - smoother(segment(time, 2.6, 3.5))));
+    // (the letter near, the city far: aim along the blend of the two directions, not the two points)
+    _toHands.subVectors(p, _camPos).normalize();
+    _toHim.copy(W).addScaledVector(F, -0.1).addScaledVector(S, 0.02).addScaledVector(UP, 0.12).sub(_camPos).normalize();
+    _look.sub(_camPos).normalize();
+    _look.lerp(_toHands, 0.6 * smoother(segment(time, 0.4, 2.0)) * (1 - smoother(segment(time, 2.4, 3.3))));
+    _look.lerp(_toHim, 0.85 * smoother(segment(time, 2.4, 3.4)));
+    _look.normalize().multiplyScalar(20).add(_camPos);
 
-    const w = easeInOutSine(segment(time, 3.95, LAUNCH_DURATION));
+    const w = easeInOutSine(segment(time, CAM_GO, LAUNCH_DURATION));
     if (w > 0) {
       // the gap: just above his shoulder, inside the opening (clear of frame and head)
       head.copy(W).addScaledVector(S, 0.36).addScaledVector(UP, 0.45).addScaledVector(F, 0.05);
       camB.copy(A.P2).addScaledVector(F, -6).addScaledVector(UP, 1.8); // chase framing at handover
-      const start = _v.copy(_camPos);
-      bezier3(start, head, camB, w, _camPos);
-      const p = planeCtl.plane.position;
-      const chaseLook = _tan.copy(p).addScaledVector(F, 4);
-      _look.lerp(chaseLook, smoother(segment(time, 3.95, 5.0)));
+      bezier3(_v.copy(_camPos), head, camB, w, _camPos);
     }
+    // his eyes and ours go with the plane from the moment it leaves the hand
+    _look.lerp(_tan.copy(p).addScaledVector(F, 4), smoother(segment(time, RELEASE_T, 5.1)));
     const shake = handheld(time, 0.03 * (1 - w), _q2Vec);
     _camPos.add(shake);
     director.set(_camPos, _look);

@@ -103,6 +103,10 @@ async function shoot(job) {
             if (world.collide(q, 0.3)?.tag === 'tree') { position.copy(q); surface = 'tree'; break scan; }
           }
         }
+        if (id === 'windowCleaner') { // a real wall: the first one out from the street that has air behind the letter
+          const out = position.clone().sub(g.flight.position).setY(0).normalize(), q = position.clone(); q.y = Math.min(q.y, 14);
+          for (let i = 0; i < 80; i++) { q.addScaledVector(out, 0.25); if (world.collide(q, 0.3)) { position.copy(q); break; } }
+        }
         g.events.emit('run:end', { position, surface });
       }, { id: job.vignette, side: job.side ?? 0, height: job.vignette === 'windowCleaner' });
       // the scene plans and builds over some frames; then its own clock runs

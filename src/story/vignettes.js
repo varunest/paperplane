@@ -1110,7 +1110,10 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg, fall = null, fa
     const holdOut = [0, 0, 0];
     const m4 = new THREE.Matrix4(), pp = new THREE.Vector3(), sc = new THREE.Vector3(), qq = new THREE.Quaternion(), blade = new THREE.Vector3();
     const act = man.modelled ? directCleaner({ man, group, cradle, at: man.root.position.clone().add(cradle.position), stuck, lands: drift.dur, mirror, floor, restQ, size: REST_LEN }) : null;
-    return (time, dt) => {
+    const dusk = new THREE.Color();
+    return (time, dt, palette) => {
+      // a little of the sky on his face when the wall behind him is in shade
+      if (act && palette?.hemiSky) material.userData.key.add(dusk.copy(palette.hemiSky).multiplyScalar(0.3));
       // cradle arrives from above with a damped sway
       const arrive = easeOutCubic(segment(time, 0, 1.6));
       cradle.position.y = (1 - arrive) * drop;
