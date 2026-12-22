@@ -24,6 +24,9 @@ import {
   streetCharacter, CHAR_HEIGHT,
 } from './grid.js';
 import { generateTileWinds } from './windSources.js';
+import { CITY } from '../cities/index.js';
+import { HOOKS } from '../cities/hooks.js';
+import { HER_DISTANCE } from '../core/config.js';
 
 export const BAND = CORRIDOR_HALF_WIDTH;   // 140
 export const CITY_MARGIN = 45;            // blocks reaching within BAND + this are 'city'
@@ -121,10 +124,10 @@ export function blockLayout(i, j) {
     buildings: [], trees: [], benches: [], lamps: [], fountains: [], zones: [], planters: [],
   };
   const r = rngFor('block', i, j);
-  if (kind === 'city') cityBlock(b, r);
-  else if (kind === 'massing') massingBlock(b, r);
-  else if (kind === 'park') parkBlock(b, r);
-  else if (kind === 'home') homeBlock(b, r);
+  if (kind === 'city') { if (!HOOKS.block?.(b, r, cityApi)) cityBlock(b, r); }
+  else if (kind === 'massing') { if (!HOOKS.massing?.(b, r, cityApi)) massingBlock(b, r); }
+  else if (kind === 'park') { parkBlock(b, r); HOOKS.park?.(b, r, cityApi); }
+  else if (kind === 'home' && i === -1) { if (!HOOKS.home?.(b, r, cityApi)) homeBlock(b, r); } // (generated once, split by tile)
   if (blockCache.size > 3000) blockCache.clear();
   blockCache.set(key, b);
   return b;
@@ -292,7 +295,7 @@ function cityBlock(blk, r) {
     for (let k = irange(r, 1, 2); k > 0; k--) {
       blk.trees.push({
         x: cxm + range(r, -3, 3), z: czm + range(r, -D / 6, D / 6), y: 0.12, s: blk.s,
-        h: range(r, 6, 8.5), r: range(r, 2.2, 3), kind: pick(r, ['round', 'round', 'tall', 'blossom']), seed: Math.floor(r() * 65536),
+        h: range(r, 6, 8.5), r: range(r, 2.2, 3), kind: pick(r, CITY.trees?.court ?? ['round', 'round', 'tall', 'blossom']), seed: Math.floor(r() * 65536),
       });
     }
   }
@@ -322,7 +325,7 @@ function massingBlock(blk, r) {
 function parkBlock(blk, r) {
   const R = blk.rect;
   const cx = (R.x0 + R.x1) / 2, cz = (R.z0 + R.z1) / 2;
-  const fountainHere = inRect(R, FOUNTAIN.x, FOUNTAIN.z);
+  const fountainHere = CITY.fountains && inRect(R, FOUNTAIN.x, FOUNTAIN.z);
   const PATH = 2.6; // half width of the gravel paths
   if (fountainHere) {
     blk.fountains.push({ x: FOUNTAIN.x, z: FOUNTAIN.z, r: FOUNTAIN.radius, y: 0.2 });
@@ -338,7 +341,7 @@ function parkBlock(blk, r) {
       blk.trees.push({
         x: tx, z: tz, y: 0.2, s: blk.s,
         h: range(r, 6, 11), r: range(r, 2.4, 3.8),
-        kind: pick(r, ['round', 'round', 'tall', 'blossom', 'wide']), seed: Math.floor(r() * 65536),
+        kind: pick(r, CITY.trees?.park ?? ['round', 'round', 'tall', 'blossom', 'wide']), seed: Math.floor(r() * 65536),
       });
     }
   }
@@ -364,7 +367,6 @@ function parkBlock(blk, r) {
 
 /** The apartment trio at the end of the avenue, with a row of neighbours along the cross street. */
 function homeBlock(blk, r) {
-  if (blk.i !== -1) return; // the home region is generated once (block (-1, -1)) and split by tile
   const d = DISTRICTS.residential;
   const ex = EXTRAS.residential;
   blk.buildings.push(...apartmentBuildings(makeBuilding).map((b) => ({ ...b, block: [-1, -1], roofKind: b.landmark === 'apartment' ? 'tanks' : 'garden' })));
@@ -471,7 +473,7 @@ function streetscape(tile, g, r) {
         x: p.x, z: p.z, y: 0, s: g.s,
         h: small ? range(r, 5.5, 7) : range(r, 6.5, 9.5),
         r: small ? range(r, 1.8, 2.4) : range(r, 2.2, 3.0),
-        kind: (id === 'cafe' || park) && chance(r, 0.5) ? 'blossom' : pick(r, ['round', 'round', 'tall']),
+        kind: (id === 'cafe' || park) && chance(r, 0.5) ? 'blossom' : pick(r, CITY.trees?.avenue ?? ['round', 'round', 'tall']),
         seed: Math.floor(r() * 65536),
       });
     }
@@ -507,6 +509,7 @@ function streetscape(tile, g, r) {
   overheadLines(tile, g, L, Rb, d, r);
   obstacles(tile, g, L, Rb, d, id, r);
   streetPropsFor(tile, g, L, Rb, id, r);
+  HOOKS.street?.(tile, g, r, { ...cityApi, blocked: (p) => Math.abs(p.z - RIVER.z) < RIVER_CLEAR + 1 || inRect(PLAZA_KEEP, p.x, p.z) });
 }
 
 /** Laundry lines (old town) and string lights (old town, café quarter) across the street. */
@@ -517,7 +520,7 @@ function overheadLines(tile, g, L, Rb, d, r) {
       const t = (k + range(r, 0.15, 0.85)) * (g.len / n);
       const A = facingBuildingAt(L, g, t, -1), B = facingBuildingAt(Rb, g, t + range(r, -3, 3), 1);
       if (!A || !B) continue;
-      const maxY = Math.min(frontTop(A.b), frontTop(B.b)) - 1.2;
+      const maxY = Math.min(frontTop(A.b), frontTop(B.b)) - (A.b.form ? 0.6 : 1.2);
       if (maxY < yLo) continue;
       const y0 = range(r, yLo, Math.min(yHi, maxY));
       const y1 = Math.min(maxY, Math.max(yLo, y0 + range(r, -1.5, 1.5)));
@@ -525,7 +528,7 @@ function overheadLines(tile, g, L, Rb, d, r) {
       const line = { x0: pa.x, y0, z0: pa.z, x1: pb.x, y1, z1: pb.z, sag: kind === 'laundry' ? range(r, 0.8, 1.4) : range(r, 0.6, 1.1), collide: true, seed: Math.floor(r() * 65536), warm: chance(r, 0.7) };
       // a stepped-back front is lower than the draws assumed: hang the line lower
       // (no line in the air), or leave it out if there is no room
-      const frontY = Math.min(A.b.tiers[0].y1, B.b.tiers[0].y1) - 1.2;
+      const frontY = Math.min(A.b.tiers[0].y1, B.b.tiers[0].y1) - (A.b.form ? 0.6 : 1.2);
       if (frontY < maxY) {
         if (frontY < yLo) continue;
         line.y0 = Math.min(line.y0, frontY); line.y1 = Math.min(line.y1, frontY);
@@ -534,7 +537,7 @@ function overheadLines(tile, g, L, Rb, d, r) {
     }
   };
   span('laundry', tries(d.laundry), 7, 17);
-  span('string', tries(d.stringLights), 5.5, 10);
+  span('string', tries(d.stringLights), CITY.stringY, 10);
 }
 
 /** A building seed from its place in the world: the same look whenever its tile is regenerated (M2). */
@@ -616,6 +619,7 @@ function streetPropsFor(tile, g, L, Rb, id, r) {
 /** The avenue with the slow tram (life.js runs it): x = 0 from the apartment, z -40 to -520. */
 export const TRAM_LINE = { axis: 'z', n: 0, z0: -40, z1: -520 };
 const onTram = (g) => {
+  if (!CITY.life.tram) return false;
   if (g.axis !== TRAM_LINE.axis || g.line !== TRAM_LINE.n) return false;
   const a = segPoint(g, 0, 0), b = segPoint(g, g.len, 0);
   return Math.max(a.z, b.z) > TRAM_LINE.z1 && Math.min(a.z, b.z) < TRAM_LINE.z0;
@@ -630,6 +634,9 @@ function crossingProps(tile, c, r) {
 }
 
 // ------------------------------------------------------------------ plaza
+/** What a city's hooks may use (cities/hooks.js). */
+const cityApi = { blockLayout, makeBuilding, sides, at, inRect, segPoint, apartmentBuildings, DISTRICTS, APT, HOME_RECT, HER_DISTANCE };
+
 function layoutPlaza(tile) {
   const L = plazaLayout();
   const mine = (p) => inRect(tile.rect, p.x, p.z);
@@ -655,7 +662,7 @@ function layoutPlaza(tile) {
     const side = Math.sign(l.lat);
     tile.lamps.push({ x: p.x, z: p.z, dx: -side * p.rx, dz: -side * p.rz, h: 4.4, s: l.s, park: true });
   }
-  {
+  if (CITY.fountains) {
     const p = at(L.fountain.s, L.fountain.lat);
     if (mine(p)) {
       tile.fountains.push({ x: p.x, z: p.z, r: L.fountain.r, y: 0 });
@@ -666,13 +673,14 @@ function layoutPlaza(tile) {
     const c = L.cafe;
     const p = at(c.s, c.lat - c.halfB);
     if (mine(p)) {
-      tile.buildings.push(makeBuilding({
+      const dress = HOOKS.plazaCafe ?? ((b) => b);
+      tile.buildings.push(dress(makeBuilding({
         cx: p.x, cz: p.z, ax: p.tx, az: p.tz, halfA: c.halfA, halfB: c.halfB,
         floors: 2, floorH: 3.4, style: STYLE.SHOP, color: 0xeed2b0, seed: 2024,
         winW: 0.56, winH: 0.6, row: 1, side: -1, s: c.s, landmark: 'cafe',
         roof: { tank: false, antenna: false, ac: 2, solar: false, garden: true, seed: 9 },
         awning: { color: 0x2f6b5e, stripes: true }, shopfront: true, roofKind: 'garden', flowerBoxes: 0.5, material: 'stucco',
-      }));
+      })));
     }
   }
   for (const t of L.tables) {
@@ -689,6 +697,7 @@ function layoutPlaza(tile) {
     const p = at(L.bench.s, L.bench.lat);
     if (mine(p)) tile.benches.push({ x: p.x, z: p.z, ax: p.tx, az: p.tz, facing: -1, hers: true });
   }
+  HOOKS.plaza?.(tile, cityApi);
 }
 
 // ------------------------------------------------------------------- tile
@@ -703,7 +712,7 @@ export function generateTile(I, J) {
     home: false, plaza: overlaps(rect, PLAZA_RECT), river: false,
     blocks: [], segments: [], crossings: [], bridges: [],
     buildings: [], trees: [], lamps: [], strings: [], laundry: [], tables: [], benches: [],
-    planters: [], fountains: [], poles: [], zones: [], winds: [], colliders: [], streetProps: [],
+    planters: [], fountains: [], poles: [], zones: [], winds: [], colliders: [], streetProps: [], extras: [],
     grid: new Map(), bounds: null, inBand: false, district: 'residential',
   };
   const i0 = 2 * I, j0 = 2 * J;
@@ -724,6 +733,7 @@ export function generateTile(I, J) {
       tile.fountains.push(...blk.fountains);
       tile.zones.push(...blk.zones);
       tile.planters.push(...blk.planters);
+      tile.extras.push(...(blk.extras ?? []));
       if (blk.kind === 'city' || blk.kind === 'park' || blk.kind === 'plaza') tile.inBand = true;
     }
   }
@@ -769,6 +779,7 @@ export function generateTile(I, J) {
     }
   }
 
+  if (CITY.streetProps) tile.streetProps = tile.streetProps.filter((p) => CITY.streetProps.includes(p.kind));
   tile.winds = generateTileWinds(tile, rngFor('tile', I, J, 'wind'), blockLayout);
   buildColliders(tile);
   return tile;

@@ -34,6 +34,7 @@ import { buildPropsSteps, PoolGeo, tree } from './props.js';
 import { buildTileGroundSteps } from './ground.js';
 import { apartmentAnchorData, herAnchorData, buildApartmentDetails, APT } from './landmarks.js';
 import { createLife } from './life.js';
+import { HOOKS } from '../cities/hooks.js';
 
 
 const BUILDING_TAGS = ['building', 'neighbour', 'apartment', 'cafe', 'kiosk', 'tank', 'skybridge'];
@@ -59,6 +60,7 @@ function propsView(data) {
     groundByLayout: true,
     trees: data.trees, lamps: data.lamps, strings: data.strings, laundry: data.laundry, tables: data.tables,
     benches: data.benches, planters: data.planters, fountains: data.fountains, poles: data.poles,
+    extras: data.extras,
     streetProps: data.streetProps, // buildPropsSteps yields every 8 street props
   };
 }
@@ -89,6 +91,7 @@ export function* tileBuildSteps(data, mats, lod = 0) {
     yield* buildPropsSteps(propsView(data), P, C, W, pools);
   } else if (lod === 1) {
     for (let i = 0; i < data.trees.length; i++) { tree(P, data.trees[i]); if (i % 6 === 5) yield; }
+    for (const e of data.extras) HOOKS.extra?.(e, P, C, null, 1);
   }
   if (lod === 0 && !data.chimneyColliders && P.anchors?.chimneys) {
     // chimneys stand where the renderer put them: collide with them from now on
@@ -458,7 +461,7 @@ export function createWorld(scene) {
       if (nearTag(loaded, pos, 1.2, ['tree'])) return 'tree';
       if (nearTag(loaded, pos, 0.9, ['balcony'])) return 'balcony';
       const b = nearTag(loaded, pos, 1.6, BUILDING_TAGS);
-      if (b) return pos.y >= b.y1 - 1.5 ? 'roof' : 'balcony';
+      if (b) return b.shape === 'roof' || pos.y >= b.y1 - 1.5 ? 'roof' : 'balcony';
       ground(pos.x, pos.z);
       if (gh < -0.5) return 'water';
       if (gPark) return 'park';

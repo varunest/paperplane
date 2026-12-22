@@ -20,6 +20,7 @@ import { Vector3 } from 'three';
 import { HER_DISTANCE } from '../core/config.js';
 import { pathFrame, projectToPath } from '../core/path.js';
 import { range, chance, irange } from '../core/rng.js';
+import { CITY } from '../cities/index.js';
 import { districtIdAt, RIVER } from './districts.js';
 import { plazaLayout } from './landmarks.js';
 import { at } from './chunks.js';
@@ -51,7 +52,17 @@ export const WIND_TUNING = {
 export function thermalGain(s, T = WIND_TUNING) {
   const k = Math.min(1, Math.max(0, (s - 900) / 900));
   const e = 1 - Math.min(1, Math.max(0, (s - 400) / 300));
-  return T.thermalK * (1 + T.lateBoost * k * k * (3 - 2 * k) + (T.earlyBoost ?? 0) * e * e * (3 - 2 * e));
+  return T.thermalK * CITY.airPower * (1 + T.lateBoost * k * k * (3 - 2 * k) + (T.earlyBoost ?? 0) * e * e * (3 - 2 * e));
+}
+
+/** Highest a lift may reach at guide s: over a tall city it comes down with the glide toward her. */
+export function airCeiling(s) {
+  if (!CITY.airLift || s > HER_DISTANCE) return CITY.airCeiling;
+  return Math.min(CITY.airCeiling, 26 + Math.max(0, HER_DISTANCE - 60 - s) * 0.17);
+}
+/** How far above their usual height the street winds blow at guide s. */
+export function airLift(s) {
+  return CITY.airLift * Math.min(1, Math.max(0, (HER_DISTANCE - 120 - s) / 400));
 }
 
 const LIFT_BANDS = (char) => {
@@ -112,7 +123,7 @@ export function generateTileWinds(tile, r, blockAt) {
       t0 += range(r, 0, (t1 - t0) - len);
       t1 = t0 + len;
     }
-    let h = range(r, L.h[0], L.h[1]);
+    let h = range(r, L.h[0], L.h[1]) + airLift(g.s);
     // squeeze from the walls on both sides (venturi)
     const mid = { x: g.cx, z: g.cz };
     const walls = Math.min(
@@ -122,7 +133,7 @@ export function generateTileWinds(tile, r, blockAt) {
     const squeeze = g.char === 'canyon'
       ? Math.min(1, Math.max(0.35, (walls - 14) / 36))
       : g.char === 'busy' ? Math.min(0.5, Math.max(0, (walls - 18) / 50)) : Math.min(0.25, Math.max(0, (walls - 16) / 60));
-    if (walls > 0) h = Math.min(h, Math.max(9, walls - 3)); // stay below the cornices
+    if (walls > 0) h = Math.min(h, Math.max(9, walls + CITY.airRise / 2 - 3)); // stay below the cornices
     const P = (t) => new Vector3(g.ox + g.ax * t, h, g.oz + g.az * t);
     let points = sgn > 0 ? [P(t0), P(t1)] : [P(t1), P(t0)];
     // around a guide corner: follow it into the cross street at the far intersection
@@ -179,7 +190,7 @@ export function generateTileWinds(tile, r, blockAt) {
       const x = c.x + (alongZ ? od : ow), z = c.z + (alongZ ? ow : od);
       const around = blocksAround(c);
       const local = blockTop(around, c.x, c.z, 20);
-      const top = Math.min(110, Math.max(30, local + range(r, T.thermalTop[0], T.thermalTop[1])));
+      const top = Math.min(airCeiling(c.s), Math.max(30, local + CITY.airRise + range(r, T.thermalTop[0], T.thermalTop[1])));
       if (clearOfSkybridges(x, z, radius)) {
         const w = { type: 'thermal', center: new Vector3(x, 0, z), radius, top, strength: range(r, 0.95, 1.15) * (1 - 0.1 * later) * thermalGain(c.s, T), s: c.s, kind: 'street' };
         winds.push(w);
@@ -192,7 +203,7 @@ export function generateTileWinds(tile, r, blockAt) {
       const sgn = (c.i * 7 + c.j * 13) % 2 === 0 ? 1 : -1; // a street blows one way
       const dir = alongZ ? new Vector3(sgn, 0, 0) : new Vector3(0, 0, sgn);
       const halfSize = alongZ ? new Vector3(22, hy, HS - 1) : new Vector3(HS - 1, hy, 22);
-      winds.push({ type: 'cross', center: new Vector3(c.x, hy + 4, c.z), halfSize, dir, strength: range(r, 0.6, 0.95) * T.crossK, s: c.s, kind: crossChar });
+      winds.push({ type: 'cross', center: new Vector3(c.x, hy + 4 + airLift(c.s), c.z), halfSize, dir, strength: range(r, 0.6, 0.95) * T.crossK, s: c.s, kind: crossChar });
     }
   }
 
@@ -221,7 +232,8 @@ export function generateTileWinds(tile, r, blockAt) {
       const bx = -b.az, bz = b.ax;
       const x = b.cx + b.ax * t.offA + bx * t.offB, z = b.cz + b.az * t.offA + bz * t.offB;
       const radius = Math.min(9.5, Math.max(6.5, Math.min(t.halfA, t.halfB) + 3));
-      const w = { type: 'thermal', center: new Vector3(x, b.top, z), radius, top: b.top + range(r, 18, 26), strength: range(r, 0.9, 1.1) * T.roofK, s: blk.s, kind: 'roof' };
+      if (CITY.airLift && b.top > airCeiling(blk.s) - 20) continue; // too high to be reached
+      const w = { type: 'thermal', center: new Vector3(x, b.top, z), radius, top: b.top + CITY.airRise + range(r, 18, 26), strength: range(r, 0.9, 1.1) * T.roofK, s: blk.s, kind: 'roof' };
       winds.push(w);
       thermals.push(w);
     }
@@ -233,7 +245,7 @@ export function generateTileWinds(tile, r, blockAt) {
     if (!chance(r, 0.75)) continue;
     const R = blk.rect;
     const x = (R.x0 + R.x1) / 2 + range(r, -12, 12) * (chance(r, 0.5) ? 1 : 0), z = (R.z0 + R.z1) / 2 + range(r, -20, 20);
-    const w = { type: 'thermal', center: new Vector3(x, 0.2, z), radius: range(r, 9, 11), top: range(r, 34, 44), strength: range(r, 0.95, 1.1) * thermalGain(blk.s, T), s: blk.s, kind: 'park' };
+    const w = { type: 'thermal', center: new Vector3(x, 0.2, z), radius: range(r, 9, 11), top: Math.min(airCeiling(blk.s), range(r, 34, 44) + 1.7 * airLift(blk.s)), strength: range(r, 0.95, 1.1) * thermalGain(blk.s, T), s: blk.s, kind: 'park' };
     winds.push(w);
     thermals.push(w);
   }

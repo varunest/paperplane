@@ -4,6 +4,7 @@
 import { Vector3 } from 'three';
 import { HER_DISTANCE, LAUNCH_HEIGHT } from '../core/config.js';
 import { pathFrame } from '../core/path.js';
+import { CITY } from '../cities/index.js';
 import { STYLE } from './districts.js';
 import { lin as _lin, shade as _shade } from './builder.js';
 import { pottedPlant, plant, flower, stem, roundLeaf } from './flora.js';
@@ -16,8 +17,8 @@ export const WIN_Y0 = 0.22;
 // runs back to z=DEPTH. The open window is one cell of the facade grid, so the
 // opening lines up exactly with the window pattern around it.
 export const APT = {
-  bay: 2.4, bays: 9, floorH: 3.1, floors: 10, winW: 0.62, winH: 0.62,
-  openBay: 4, openFloor: 8, depth: 14, color: 0xf0d2b4, style: STYLE.PUNCHED, seed: 77,
+  bay: 2.4, bays: 9, floorH: 3.1, floors: CITY.tower.floors, winW: 0.62, winH: 0.62,
+  openBay: 4, openFloor: CITY.tower.openFloor, depth: 14, color: 0xf0d2b4, style: STYLE.PUNCHED, seed: 77,
 };
 APT.width = APT.bay * APT.bays;
 APT.base = LAUNCH_HEIGHT - APT.openFloor * APT.floorH - (WIN_Y0 + APT.winH / 2) * APT.floorH;

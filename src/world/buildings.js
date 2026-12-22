@@ -20,6 +20,7 @@ import { lin, shade, mixRGB } from './builder.js';
 import * as Districts from './districts.js';
 import { APT, WIN_Y0 } from './landmarks.js';
 import { SURF } from './surf.js';
+import { HOOKS } from '../cities/hooks.js';
 import { boxPlants, plant, pottedPlant, trail, buildTree, LEAF_GREENS } from './flora.js';
 
 const STYLE = Districts.STYLE ?? { PUNCHED: 0, SHUTTERED: 1, GLASS: 2, SHOP: 3 };
@@ -251,6 +252,7 @@ export function buildBuilding(b, F, P, C) {
  * rich near building over frames.
  */
 export function* buildBuildingSteps(b, F, P, C) {
+  if (b.form && HOOKS.building) { yield* HOOKS.building(b, F, P, C, { wall, APT }); return; } // a city's own kind
   if (!(b.floorH > 0.5)) b = { ...b, floorH: 3.1 }; // a zero / bad floor height would never finish the floor loops
   const r = mulberry32(b.seed * 9973 + 17);
   const spec = detailSpec(b);
@@ -287,7 +289,7 @@ export function* buildBuildingSteps(b, F, P, C) {
     ];
     for (const fc of faces) {
       if (b.bridge && (fc.name === '+b' || fc.name === '-b')) continue;
-      const hole = b.landmark === 'apartment' && fc.name === '+a' ? APT.hole : null;
+      const hole = b.landmark === 'apartment' && fc.name === '+a' && y0 < APT.holeY0 && wallTop > APT.holeY1 ? APT.hole : null;
       wall(F, fc.p0, fc.p1, y0, wallTop, fc.out, base, fh, bayT, hole);
     }
     if (b.bridge) {
@@ -375,6 +377,8 @@ export function* buildBuildingSteps(b, F, P, C) {
       roofProps(b, t, cx, cz, roofY, wallTop, spec, F, P, C, r, wallRGB, trimRGB);
     }
   }
+
+  if (b.crown) HOOKS.crown?.(b, F, P, spec.lod);
 
   if (b.landmark === 'kiosk') {
     const t = b.tiers[0];

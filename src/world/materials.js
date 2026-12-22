@@ -26,6 +26,7 @@ import { OCCLUDERS } from '../atmosphere/sky.js';
 import { breezeAt } from '../core/breeze.js';
 import { noiseTexture } from '../core/noiseTex.js';
 import { CLOTH_PARS, CLOTH_SURFACE, CLOTH_LIGHT } from './shaders/cloth.js';
+import { CITY } from '../cities/index.js';
 import { FACADE_VARYINGS, FACADE_PARS, FACADE_SURFACE, FACADE_NORMAL, FACADE_SPECULAR, FACADE_LIGHT } from './shaders/facade.js';
 import { installSurface } from './shaders/surface.js';
 import { installWater } from './shaders/water.js';
@@ -160,7 +161,7 @@ vWin = aWin;
 vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
 vWNrm = normalize(mat3(modelMatrix) * objectNormal);`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\n#define ATMO_LAMBERT\n${HASH}\n${FACADE_PARS}`)
+      .replace('#include <common>', `#include <common>\n#define ATMO_LAMBERT\n${CITY.timberShader ? '#define PP_TIMBER\n' : ''}${HASH}\n${FACADE_PARS}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FACADE_SURFACE}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
 roughnessFactor = fRough;`)
@@ -170,7 +171,7 @@ roughnessFactor = fRough;`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 totalEmissiveRadiance += fEmit;`);
   };
-  facade.customProgramCacheKey = () => 'pp-facade-6';
+  facade.customProgramCacheKey = () => `pp-facade-6${CITY.timberShader ? '-timber' : ''}`;
 
   // ----------------------------------------------------------------- props
   // Two programs of one look: `props`, everything solid, and `foliage`, whatever is cut

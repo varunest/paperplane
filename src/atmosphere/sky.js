@@ -1,4 +1,5 @@
 // Sky dome and the sun direction helpers.
+import { CITY } from '../cities/index.js';
 import * as THREE from 'three';
 import { sunDirection as coreSunDirection } from '../core/palette.js';
 import { skyVertex, skyFragment } from './shaders/sky.js';
@@ -53,7 +54,7 @@ export function createSky(cloudUniforms = {}) {
   };
   const material = new THREE.ShaderMaterial({
     name: 'AtmosphereSky',
-    defines: { CLOUD_STEPS: 4 },
+    defines: { CLOUD_STEPS: 4, ...(CITY.hills ? { HILLS: CITY.hills.toFixed(3) } : {}) },
     uniforms,
     vertexShader: skyVertex,
     fragmentShader: skyFragment,
@@ -67,7 +68,7 @@ export function createSky(cloudUniforms = {}) {
   // the clear sky at full size (sun disk, stars and skyline stay sharp).
   // Buildings are drawn into its depth first: no clouds are computed behind them.
   const cloudMat = new THREE.ShaderMaterial({
-    name: 'AtmosphereClouds', defines: { CLOUD_PASS: '', CLOUD_STEPS: 4 },
+    name: 'AtmosphereClouds', defines: { CLOUD_PASS: '', CLOUD_STEPS: 4, ...(CITY.hills ? { HILLS: CITY.hills.toFixed(3) } : {}) },
     uniforms, vertexShader: skyVertex, fragmentShader: skyFragment,
     side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false,
   });

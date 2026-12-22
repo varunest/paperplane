@@ -24,6 +24,16 @@ Everything you see is generated in code with [three.js](https://threejs.org): th
 city, the people, the trees, the light and the music. There are no downloaded models
 or textures. The same city is built every time from a fixed seed.
 
+## Cities
+
+The stamps in the corner of the title screen choose the city; `?city=kyoto` in the address does the same.
+
+- **Brownstone**: brick, brownstone and cast iron, with towers downtown.
+- **New York**: a window at 115 m, stepped towers with lit crowns, glass slabs, a great stone bridge and a square of bright signs. One flies among the roofs.
+- **Kyoto**: low timber houses under tiled roofs, temples, pagodas, torii and cherry trees, with mountains behind.
+
+To add another, copy `src/cities/newyork.js`, list it in `src/cities/index.js`, and give it its own buildings through the hooks described in `src/cities/hooks.js`.
+
 ## Run it locally
 
 ```bash

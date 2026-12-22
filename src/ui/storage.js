@@ -3,7 +3,10 @@
 //   saveRun({distance, delivered}) => {best, delivered}
 // Never throws: missing, blocked or corrupt localStorage falls back to defaults.
 // Also: loadMuted() / saveMuted(bool) for the mute toggle, guarded the same way.
-const KEY = 'paperplane.progress.v1';
+import { CITY, DEFAULT_CITY } from '../cities/index.js';
+
+// every city keeps its own best and its own delivery; the first one keeps the original key
+const KEY = `paperplane.progress.v1${CITY.id === DEFAULT_CITY ? '' : `.${CITY.id}`}`;
 const DEFAULTS = { best: 0, delivered: false };
 
 function store() {
