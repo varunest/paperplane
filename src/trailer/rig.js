@@ -209,7 +209,7 @@ export function launch({ name, dur, from = 0, cam = null, fov = 60, warm = 30 })
  * A short-landing vignette from the game (story.playVignette), played from its
  * start; the visible part begins `from` s in. cam(t) may override the camera.
  */
-export function vignette({ name, dur, p, id, at, surface, approach, from = 0, cam = null }) {
+export function vignette({ name, dur, p, id, at, surface, approach, from = 0, cam = null, after = null }) {
   const L = V(at);
   return {
     name, frames: Math.round(dur * FPS), warm: Math.round(from * FPS) + 2, p,
@@ -224,7 +224,7 @@ export function vignette({ name, dur, p, id, at, surface, approach, from = 0, ca
       setUi(0);
       return {
         p, s: projectToPath(L).s, focus: L,
-        afterStory() { if (cam) { const c = cam(t, engine); if (c) aim(engine.camera, V(c.pos), V(c.look), c.fov ?? 50, c.roll ?? 0); } },
+        afterStory() { if (cam) { const c = cam(t, engine); if (c) aim(engine.camera, V(c.pos), V(c.look), c.fov ?? 50, c.roll ?? 0); } after?.(engine, t); },
       };
     },
   };

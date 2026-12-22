@@ -69,6 +69,8 @@ const engine = {
   progressFromDistance, projectToPath,
 };
 
+engine._planeBaseScale = flight.plane.scale.clone(); // before the launch puts a small one in his hands
+
 const focusV = new THREE.Vector3();
 
 /** Stream the world fully around the focus (no pop-in): repeat dt=0 updates until settled. */
@@ -119,6 +121,7 @@ function frame(i, { quick = false } = {}) {
   if (k !== cur.index || local !== cur.local + 1) {
     // a new shot (or a seek): (re)start it from its first frame, warm, then roll to `local`
     cur = { index: k, shot, local: -1 };
+    ui.hideAll?.();
     shot.begin?.(engine);
     // warm-up: a few silent frames so streaming, wind visuals and people settle
     const warm = shot.warm ?? 30;
@@ -137,7 +140,7 @@ function frame(i, { quick = false } = {}) {
   cur.local = local;
   const t = local * DT;
   const st = shot.frame(engine, t, DT, false);
-  renderStep(DT, st);
+  renderStep(DT, st, !timeline.cards.some((c) => c.kind === 'paper' && i / FPS >= c.t0 && i / FPS <= c.t1)); // nothing shows through the paper
   cards.update(i / FPS, timeline, engine);
   window.__clock.advance(1000 / FPS);
   return { shot: shot.name, local, calls: renderer.info.render.calls };

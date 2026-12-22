@@ -1,5 +1,5 @@
 // Join a cut's rendered shot segments with its soundtrack into the deliverables.
-//   node trailer/assemble.mjs 16x9 | 9x16 | loop | poster
+//   node trailer/assemble.mjs 16x9 | 9x16 | newyork | loop | poster
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -19,7 +19,7 @@ writeFileSync(list, segs.map((f) => `file '${resolve(dir, f)}'`).join('\n'));
 const joined = resolve(dir, 'joined.mkv');
 run(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', joined]);
 
-if (cut === '16x9' || cut === '9x16') {
+if (cut === '16x9' || cut === '9x16' || cut === 'newyork') {
   const wav = resolve(dir, 'soundtrack.wav');
   // measure, then normalise linearly with the measured values
   const r = spawnSync(FF, ['-hide_banner', '-i', wav, '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
@@ -27,12 +27,13 @@ if (cut === '16x9' || cut === '9x16') {
   const af = `loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=${meas.input_i}:measured_TP=${meas.input_tp}:measured_LRA=${meas.input_lra}:measured_thresh=${meas.input_thresh}:offset=${meas.target_offset}:linear=true,aresample=48000`;
   const name = `paperplane-trailer-${cut}.mp4`;
   run(['-i', joined, '-i', wav, '-map', '0:v', '-map', '1:a',
-    '-c:v', 'libx264', '-preset', 'slow', '-crf', '16', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', '60',
+    '-c:v', 'libx264', '-preset', 'slow', '-crf', '16', '-maxrate', '24M', '-bufsize', '48M', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', '60',
+    '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
     '-af', af, '-c:a', 'aac', '-b:a', '256k', '-ar', '48000', '-shortest', '-movflags', '+faststart', resolve(out, name)]);
   console.log('wrote', name);
   // a lighter share encode (same picture source, same normalised audio, copied
   // from the master): the lowest CRF from 21 up that fits the size target
-  const share = `paperplane-trailer-${cut}-share.mp4`, cap = (cut === '16x9' ? 60 : 35) * 1e6;
+  const share = `paperplane-trailer-${cut}-share.mp4`, cap = (cut === '9x16' ? 35 : 60) * 1e6;
   for (let crf = 21; crf <= 26; crf++) {
     run(['-i', joined, '-i', resolve(out, name), '-map', '0:v', '-map', '1:a',
       '-c:v', 'libx264', '-preset', 'slow', '-crf', String(crf), '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', '60',

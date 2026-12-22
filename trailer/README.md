@@ -11,6 +11,7 @@ nothing is AI-generated.
 |---|---|
 | `paperplane-trailer-16x9.mp4` | 1920×1080, 60 fps, H.264 CRF 16 + AAC, ~43 s. Website, YouTube, X. |
 | `paperplane-trailer-9x16.mp4` | 1080×1920, 60 fps, ~25 s. Reels, TikTok, Shorts (reframed shots, type inside the safe area). |
+| `paperplane-trailer-newyork.mp4` | 1920×1080, 60 fps, 52.5 s: New York, for X. Its own shots and score. |
 | `paperplane-trailer-16x9-share.mp4` / `-9x16-share.mp4` | the same cuts at CRF ~21 (the lowest CRF from 21 that fits < 60 MB / < 35 MB), same audio, for uploads and messaging. |
 | `paperplane-trailer-web.mp4` / `.webm` | silent seamless 12 s hero loop, 1920×1080, 30 fps (H.264 and VP9). |
 | `poster.jpg` | 1920×1080 still with the title and the call to action. |
@@ -33,7 +34,7 @@ node trailer/render.mjs 9x16 --stills              # 3 quick JPEG stills per sho
 python3 trailer/sheet.py sheet.jpg trailer/frames/9x16/stills/*.jpg   # contact sheet
 ```
 
-Cuts: `16x9`, `9x16`, `loop`, `poster`. Delete `trailer/frames/` afterwards (large).
+Cuts: `16x9`, `9x16`, `newyork`, `loop`, `poster`. Delete `trailer/frames/` afterwards (large).
 `trailer/scout.mjs` (stills from any camera) and `trailer/eval.mjs` (run an
 expression against `window.__trailer`, e.g. `T.sim("turn")` for a gameplay shot's
 flight path or `T.winds(x, z)` for nearby wind) help when changing shots.
@@ -68,6 +69,23 @@ flight path or `T.winds(x, z)` for nearby wind) help when changing shots.
   game's type (its hand-drawn lettering for "Paper Plane"; the story lines in
   Georgia italic, off-white on a soft wide dark glow for >= 4.5:1 contrast; Georgia
   ink on the warm paper of the end card), with per-frame fades.
+
+## The New York cut
+
+`src/trailer/newyork.js` holds its shots, cards and sound plan; the page is opened with
+`?city=newyork`. `src/trailer/score.js` is its music: an original waltz at 72 beats a
+minute, one bar = 2.5 s, synthesised in Web Audio (no samples). Every shot is a whole or
+half number of bars, so if a shot changes length, change `BARS` and `LEVEL` with it.
+`window.__trailer.clearance(shot, 'newyork')` lists where a scripted plane or camera
+would pass through something solid.
+
+Without a GPU (a cloud machine): install Georgia or its metric twin Gelasio, then
+
+```sh
+export CHROMIUM=/opt/pw-browsers/chromium
+node trailer/render.mjs newyork --jpeg --jobs 3   # about half an hour on 4 cores
+node trailer/audio.mjs newyork && node trailer/assemble.mjs newyork
+```
 
 ## Shot list (16:9)
 
