@@ -9,6 +9,7 @@
 //   '{"name":"w","launch":2.5}'                           the launch cinematic, 2.5 s in
 //   '{"name":"v","start":250,"vignette":"dog","t":2.5}'     a crash ending, t seconds in (add "side":10 to come
 //        down that many metres to the right of the street, e.g. at a wall for windowCleaner)
+//        ("vignette":"tree" comes down in the nearest crown)
 //   "crop":[x,y,w,h] (0..1 of the frame) keeps a part of the picture
 //   "quality":0|1|2 renders at that quality tier
 //   --dpr=2 a retina screen; --jobs=3 pages at a time; CHROMIUM=/path/to/chrome to use another browser
@@ -95,7 +96,14 @@ async function shoot(job) {
         const l = Math.hypot(v.x, v.z) || 1;
         position.x -= (v.z / l) * side; position.z += (v.x / l) * side;
         if (!height) position.y = world.groundHeight?.(position.x, position.z) ?? 0;
-        g.events.emit('run:end', { position, surface: height ? 'balcony' : 'street' });
+        let surface = height ? 'balcony' : 'street';
+        if (id === 'tree') { // the nearest crown, hit where it faces the street
+          scan: for (let r = 2; r < 40; r += 1) for (let a = 0; a < 6.28; a += 1.5 / r) for (const y of [3, 4.5, 6]) {
+            const q = position.clone(); q.x += Math.cos(a) * r; q.z += Math.sin(a) * r; q.y += y;
+            if (world.collide(q, 0.3)?.tag === 'tree') { position.copy(q); surface = 'tree'; break scan; }
+          }
+        }
+        g.events.emit('run:end', { position, surface });
       }, { id: job.vignette, side: job.side ?? 0, height: job.vignette === 'windowCleaner' });
       // the scene plans and builds over some frames; then its own clock runs
       await page.evaluate(async () => { for (let i = 0; i < 4000 && window.__game.modules.story.vignette?.building !== false; i++) { window.__step(1000 / 30); await new Promise((r) => setTimeout(r, 0)); } });

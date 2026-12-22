@@ -1,7 +1,7 @@
-// DEV ONLY: the pigeon in the studio (dev/cast.mjs src/story/cast/birdStudio.js out.jpg '[...]').
+// DEV ONLY: the pigeon in the studio (dev/cast.mjs dev/cast/bird/birdStudio.js out.jpg '[...]').
 //   t 0-1 standing   1-2 the wings opening from the fold   2-3 open   3-4 closing   5-7 walking   8-9 a flap in place
-import { preloadCast } from './assets.js';
-import { createModelBird, wingbeat } from './bird.js';
+import { preloadCast } from '../../../src/story/cast/assets.js';
+import { createModelBird, wingbeat } from '../../../src/story/cast/bird.js';
 
 const NAME = new URLSearchParams(globalThis.location?.search).get('mod')?.includes('obin') ? 'robin' : 'pigeon';
 const s = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };

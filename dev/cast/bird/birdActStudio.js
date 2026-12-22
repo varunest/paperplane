@@ -1,8 +1,8 @@
 // DEV ONLY: the pigeon's scene in the studio, with a slip of paper for the letter (lands at 1.1 s).
 import * as THREE from 'three';
-import { preloadCast } from './assets.js';
-import { createModelBird } from './bird.js';
-import { createPigeonAct } from './pigeonAct.js';
+import { preloadCast } from '../../../src/story/cast/assets.js';
+import { createModelBird } from '../../../src/story/cast/bird.js';
+import { createPigeonAct } from '../../../src/story/cast/pigeonAct.js';
 
 export async function studio({ scene, soft }) {
   const bird = createModelBird(await preloadCast('pigeon'), { soft });

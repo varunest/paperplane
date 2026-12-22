@@ -44,7 +44,7 @@ export function createPigeonAct(bird, { to, land, letter, flyEnd, eye }) {
   // the letter once taken: it swings from the bill, a light thing in the air
   const arm = letter.rest.clone().sub(letter.grip), armLen = arm.length(), swing = arm.clone().normalize(), vel = new THREE.Vector3(), held = { v: false };
   const p0 = new THREE.Vector3(), p1 = new THREE.Vector3(), tip = new THREE.Vector3(), prev = new THREE.Vector3(), d = new THREE.Vector3(), q1 = new THREE.Quaternion(), want = new THREE.Vector3(), slip = new THREE.Vector3();
-  const beat = {};
+  const beat = {}, sideTo = new THREE.Vector3(1, 0, 0.6);
   const start = new THREE.Vector3(), ctrl = new THREE.Vector3(), path = new THREE.Vector3(), ahead = new THREE.Vector3();
   let yaw = -heading, yawV = 0, bank = 0, launched = false, looseT = -1;
   const loose = bird.loose, lp = new THREE.Vector3(), lv = new THREE.Vector3();
@@ -142,6 +142,8 @@ export function createPigeonAct(bird, { to, land, letter, flyEnd, eye }) {
       want.copy(dir).multiplyScalar(0.62 * (1 - air)); want.y -= 0.85;
       want.addScaledVector(slip, -0.16);
       want.x += sin(t * 31) * 0.10 * air; want.z += sin(t * 37 + 1) * 0.12 * air;
+      // ...and out to one side of him, so that whoever lost it can see it go
+      p0.set(Math.sin(yaw), 0, Math.cos(yaw)); want.addScaledVector(p0, 0.75 * sstep(T.leap + 0.2, T.leap + 0.7, t) * (p0.dot(sideTo) < 0 ? -1 : 1));
       want.normalize();
       const n = max(1, Math.ceil(dt / 0.008)), hs = dt / n;
       for (let i = 0; i < n; i++) { vel.addScaledVector(p0.copy(want).sub(p1), 150 * hs).multiplyScalar(exp(-13 * hs)); p1.addScaledVector(vel, hs); }

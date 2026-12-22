@@ -98,6 +98,8 @@ export function createModelBird(asset, { soft, robin = false } = {}) {
     }),
     hard: makeCastMaterial({ like: light, kind: 'plain', key: 'bird-hard', roughness: 0.34, vertexColors: true }),
   };
+  // neither the body's sheet nor the feathers' repeats: the back would pick up the belly at its seam
+  for (const t of Object.values(asset.textures)) if (t && t.wrapS !== THREE.ClampToEdgeWrapping) { t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; }
   const own = [];
   let loose = null;
   const meshes = [];

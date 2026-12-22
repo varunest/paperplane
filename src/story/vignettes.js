@@ -16,6 +16,7 @@ import { worldProbeSteps } from './worldProbe.js';
 import { castAsset } from './cast/assets.js';
 import { createModelBird } from './cast/bird.js';
 import { createPigeonAct, BEATS } from './cast/pigeonAct.js';
+import { createRobinAct } from './cast/robinAct.js';
 
 /** One ripple, outer radius 1: a soft lit crest, the darker trough behind it, a faint second swell. RGBA vertex colours. */
 function rippleGeo() {
@@ -68,6 +69,8 @@ const UP = new THREE.Vector3(0, 1, 0);
 const FWD = new THREE.Vector3(0, 0, -1);
 const REST_LEN = 0.34;     // the letter's size (m) once it's a prop
 export const VIGNETTE_RESOLVE = 3.8;
+const ROBIN_SCALE = 0.66;  // the modelled robin, from the pigeon's scale to his own (a little over life)
+const ROBIN_TWIG = 1 / ROBIN_SCALE;
 
 /** Quaternion for a plane lying flat on a surface, nose along dir (horizontal). */
 function flatQuat(dir, out = new THREE.Quaternion(), roll = 0) {
@@ -1318,10 +1321,14 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
 
     // a robin comes to see
     yield;
-    const bird = yield* createBirdSteps(material, owner, { robin: true });
+    const cast = castAsset('robin');
+    const bird = cast ? createModelBird(cast, { soft: material, robin: true }) : yield* createBirdSteps(material, owner, { robin: true });
+    if (cast) (owner.people ??= []).push(bird);
     yield;
-    bird.root.scale.setScalar(0.75);
-    group.add(bird.root);
+    const stage = new THREE.Group(); // the modelled robin is made in the pigeon's scale and plays about his perch
+    if (cast) stage.scale.setScalar(ROBIN_SCALE); else bird.root.scale.setScalar(0.75);
+    stage.add(bird.root);
+    group.add(stage);
 
     const catchW = () => local(catchLocal.x, catchLocal.y, catchLocal.z);
     const restQ = flatQuat(new THREE.Vector3(1, 0, 0.6).applyQuaternion(group.quaternion), new THREE.Quaternion(), -0.25);
@@ -1333,6 +1340,22 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
     bird.root.rotation.y = Math.PI; // faces the letter (-X)
     const birdFrom = perch.clone().add(new THREE.Vector3(2.2, 1.6, -1.2));
     const birdCtrl = birdFrom.clone().lerp(perch, 0.5).add(new THREE.Vector3(0, 0.6, 0));
+    let act = null;
+    if (cast) {
+      bird.root.rotation.y = 0;
+      stage.position.copy(perch); stage.rotation.y = Math.PI; stage.updateMatrix();
+      const inv = stage.matrix.clone().invert();
+      if (worldTree) { // the twig that holds the letter, and him: it leaves the crown behind and comes out past the letter
+        const pt = (x, y, z) => [x * ROBIN_TWIG, y * ROBIN_TWIG, z * ROBIN_TWIG];
+        const twig = makeMesh([
+          limb(pt(1.25, -0.16, 0.30), pt(0.62, -0.10, 0.10), 0.017, 0x4d3a2c, 8), limb(pt(0.62, -0.10, 0.10), pt(0.24, -0.045, 0.03), 0.013, 0x54402f, 8),
+          limb(pt(0.24, -0.045, 0.03), pt(-0.06, -0.010, 0), 0.0105, 0x5a4533, 8), limb(pt(-0.06, -0.010, 0), pt(-0.26, 0.05, -0.04), 0.007, 0x64503a, 6),
+          limb(pt(-0.10, 0, -0.01), pt(-0.17, -0.07, 0.07), 0.005, 0x64503a, 6), limb(pt(0.40, -0.07, 0.05), pt(0.30, 0.05, 0.16), 0.006, 0x64503a, 6),
+        ], material, owner);
+        stage.add(twig);
+      }
+      act = createRobinAct(bird, { from: birdFrom.clone().applyMatrix4(inv), ctrl: birdCtrl.clone().applyMatrix4(inv) });
+    }
     const m4 = new THREE.Matrix4(), pp = new THREE.Vector3(), qq = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1), eu = new THREE.Euler();
     const HEAD = [[0, 0], [2.4, 0], [2.6, 0.45], [3.2, 0.45], [3.4, -0.35], [3.9, -0.35], [4.2, 0]];
     const ONE = new THREE.Vector3(1, 1, 1);
@@ -1368,16 +1391,22 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
       cards.instanceMatrix.needsUpdate = true;
       eu.order = 'XYZ';
       // robin flies in at ~1.5 s, lands, hops closer, tilts its head at the letter
-      const fl = segment(time, 1.3, 2.3);
-      bezier3(birdFrom, birdCtrl, perch, easeInOutSine(fl), bird.root.position);
-      bird.root.position.y += -Math.sin(fl * Math.PI) * 0.05 + sway * 0.6 * (fl >= 1 ? 1 : 0);
-      bird.root.visible = time > 1.3;
-      const flap = fl < 1 ? Math.sin(time * 36) * 0.9 : 0;
-      bird.wings[0].rotation.x = -flap; bird.wings[1].rotation.x = flap;
-      const hop = segment(time, 2.7, 3.0);
-      bird.root.position.x -= Math.min(1, hop) * 0.07;
-      bird.root.position.y += Math.sin(hop * Math.PI) * 0.04;
-      bird.head.rotation.x = sampleTrack(HEAD, time);
+      if (act) {
+        stage.position.y = perch.y + sway * 0.6 * segment(time, 2.25, 2.4);
+        bird.fill(palette);
+        act.step(time, dt);
+      } else {
+        const fl = segment(time, 1.3, 2.3);
+        bezier3(birdFrom, birdCtrl, perch, easeInOutSine(fl), bird.root.position);
+        bird.root.position.y += -Math.sin(fl * Math.PI) * 0.05 + sway * 0.6 * (fl >= 1 ? 1 : 0);
+        bird.root.visible = time > 1.3;
+        const flap = fl < 1 ? Math.sin(time * 36) * 0.9 : 0;
+        bird.wings[0].rotation.x = -flap; bird.wings[1].rotation.x = flap;
+        const hop = segment(time, 2.7, 3.0);
+        bird.root.position.x -= Math.min(1, hop) * 0.07;
+        bird.root.position.y += Math.sin(hop * Math.PI) * 0.04;
+        bird.head.rotation.x = sampleTrack(HEAD, time);
+      }
       if (time < drift.dur) { const { p, q } = drift.at(time); planeCtl.set(p, q, lenAt(time, drift.dur)); }
       else {
         _p.copy(catchLocal).add(_v.set(0, -sway * 0.6, sway * 0.15));
