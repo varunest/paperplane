@@ -198,7 +198,7 @@ const startRun = guarded('startRun', async () => {
   input.arm(); // steering authority eases in, so the pointer's spot doesn't jerk the plane (M4)
   go('handover');
   events.emit('run:handover');
-  if (progress.best === 0) ui.showHint('move the mouse to steer · find the wind');
+  if (progress.best === 0) ui.showHint(`${matchMedia('(pointer: coarse)').matches ? 'drag' : 'move the mouse'} to steer · find the wind`);
 });
 
 const onRunEnd = guarded('onRunEnd', async ({ position, surface, normal, reason } = {}) => {

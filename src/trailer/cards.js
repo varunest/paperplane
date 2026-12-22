@@ -1,5 +1,5 @@
 // DEV ONLY: the trailer's title cards and paper dips, as DOM layers over the
-// canvas in the game's own type (the "Paper Plane" script and the Georgia
+// canvas in the game's own type (the lettering of src/ui/wordmark.js and the Georgia
 // ink-on-paper of the note and end card). Opacities are set per frame from the
 // timeline (no CSS transitions), so the render is frame-exact.
 //
@@ -8,6 +8,7 @@
 //   kind 'paper' : the paper sheet (a dip to paper; t0..t1 fully covered, in/out fades)
 //   kind 'title' : "Paper Plane" in ink on the paper sheet
 //   kind 'cta'   : the call to action and the URL, in ink on the paper sheet
+import { wordmark } from '../ui/wordmark.js';
 import { PLAY_URL } from './config.js';
 import './cards.css';
 
@@ -24,11 +25,12 @@ export function createCards(root) {
     e = document.createElement('div');
     e.className = `tr-card tr-${card.kind}${card.cls ? ` ${card.cls}` : ''}`;
     if (card.kind === 'line') e.innerHTML = `<p>${esc(card.text)}</p>`;
-    else if (card.kind === 'title') e.innerHTML = `<h1>Paper Plane</h1>`;
+    else if (card.kind === 'title') e.innerHTML = `<h1 aria-label="Paper Plane">${wordmark().html}</h1>`;
     else if (card.kind === 'cta') e.innerHTML = `<p class="tr-play">${esc(card.text ?? 'Play free in your browser')}</p><p class="tr-url">${esc(card.url ?? PLAY_URL)}</p>`;
     else if (card.kind === 'paper') e.innerHTML = '<i class="tr-grain"></i>';
     e.style.opacity = '0';
     root.appendChild(e);
+    for (const c of e.querySelectorAll('.pp-glow')) wordmark().glow(c);
     els.set(i, e);
     return e;
   }
