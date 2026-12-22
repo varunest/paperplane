@@ -11,6 +11,8 @@ import { SPECIES, speciesOf, buildTree, plant, pottedPlant, boxPlants, hedge, fl
 import { buildStreetProp } from '../../src/world/streetProps.js';
 import { createLife } from '../../src/world/life.js';
 import { createMaterials } from '../../src/world/materials.js';
+import { leafAtlas, plantAtlas, LEAF_ATLAS_SIZE } from '../../src/world/leafAtlas.js';
+import { LEAF_GLSL } from '../../src/world/shaders/foliage.js';
 
 const T = (kind, seed, extra = {}) => ({ x: 10, y: 0, z: -20, h: 9, r: 3.2, kind, seed, ...extra });
 const tris = (P) => P.count / 3;
@@ -85,29 +87,96 @@ describe('flora: trees', () => {
     expect(plain.anchors?.blossoms).toBeUndefined();
   });
 
-  it('near crowns are foliage cards cut per species (aLeaf), mid crowns solid foliage', () => {
-    const kinds = new Map();
-    for (const [kind, seed] of [['round', 1], ['round', 2], ['round', 3], ['round', 4], ['wide', 1], ['blossom', 1], ['tall', 3], ['tall', 50]]) {
-      const P = new Geo({ emit: true });
-      const t = T(kind, seed);
-      buildTree(P, t, 0);
-      const g = P.toGeometry();
-      const a = g.attributes.aLeaf;
+  it('crowns are sprays cut per species (aLeaf) at every detail level, on barked wood', () => {
+    const kindsOf = (P) => {
+      const g = P.toGeometry(), a = g.attributes.aLeaf;
       expect(a).toBeTruthy();
       expect(a.count).toBe(g.attributes.position.count);
       const ks = new Set();
       for (let i = 0; i < a.count; i++) ks.add(a.getZ(i));
-      const card = [...ks].filter((k) => k > 0.5 && k < 8.5);
-      if (speciesOf(t) === 'conifer') expect(card.length).toBe(0);
-      else { expect(card.length).toBe(1); kinds.set(speciesOf(t), card[0]); }
-      const mid = new Geo({ emit: true });
-      buildTree(mid, t, 1);
-      const m = mid.toGeometry().attributes.aLeaf;
-      for (let i = 0; i < m.count; i++) expect(m.getZ(i) === 0 || m.getZ(i) === 9).toBe(true);
+      return [...ks];
+    };
+    const kinds = new Map();
+    for (const [kind, seed] of [['round', 1], ['round', 2], ['round', 3], ['round', 4], ['wide', 1], ['blossom', 1], ['tall', 3], ['tall', 50]]) {
+      const t = T(kind, seed), sp = speciesOf(t);
+      for (const [lod, opts] of [[0, {}], [0, { lite: true }], [1, {}]]) {
+        const P = new Geo({ emit: true });
+        buildTree(P, t, lod, opts);
+        const ks = kindsOf(P);
+        // one leaf per tree, the same one near and far (no change of look with distance)
+        const card = ks.filter((k) => k > 0.5 && k < 8.5);
+        expect(card.length).toBe(1);
+        if (kinds.has(sp)) expect(card[0]).toBe(kinds.get(sp));
+        kinds.set(sp, card[0]);
+        // the inside of a bough is a shell of that same leaf; the wood is bark
+        for (const k of ks) expect(k === card[0] || k === card[0] + 10 || (k > 20 && k < 25)).toBe(true);
+        expect(ks.some((k) => k > 20)).toBe(true);
+      }
     }
-    // each broadleaf species has its own leaf
+    // each species has its own leaf
     expect(new Set(kinds.values()).size).toBe(kinds.size);
-    expect(kinds.size).toBeGreaterThanOrEqual(4);
+    expect(kinds.size).toBeGreaterThanOrEqual(5);
+  });
+
+  it('a tree keeps its shape and tone from mid to near distance (no pop)', () => {
+    const look = (P) => {
+      const p = P.pos.view(), c = P.col.view(), l = P.lf.view();
+      const m = [0, 0, 0], q = [0, 0, 0]; let n = 0, tone = 0;
+      for (let i = 0; i < p.length; i += 3) {
+        if (l[i + 2] < 0.5 || l[i + 2] > 8.5) continue; // the leaves
+        n++; tone += c[i + 1];
+        for (let k = 0; k < 3; k++) { m[k] += p[i + k]; q[k] += p[i + k] ** 2; }
+      }
+      return { mean: m.map((v) => v / n), size: q.map((v, k) => Math.sqrt(v / n - (m[k] / n) ** 2)), tone: tone / n };
+    };
+    for (const kind of ['round', 'tall', 'wide', 'blossom']) {
+      for (const seed of [3, 11, 50]) {
+        const a = new Geo({ emit: true }), b = new Geo({ emit: true });
+        const t = T(kind, seed);
+        buildTree(a, t, 0); buildTree(b, t, 1);
+        const A = look(a), B = look(b);
+        for (let k = 0; k < 3; k++) {
+          expect(Math.abs(A.mean[k] - B.mean[k])).toBeLessThan(0.8);
+          expect(B.size[k] / A.size[k]).toBeGreaterThan(0.7);
+          expect(B.size[k] / A.size[k]).toBeLessThan(1.45);
+        }
+        expect(B.tone / A.tone).toBeGreaterThan(0.7);
+        expect(B.tone / A.tone).toBeLessThan(1.4);
+      }
+    }
+  });
+
+  it('the leaf atlas builds in node, with mipmaps that keep every spray covered', () => {
+    const t = leafAtlas();
+    const N = LEAF_ATLAS_SIZE;
+    expect(leafAtlas()).toBe(t); // shared
+    expect(t.mipmaps.length).toBe(Math.log2(N) + 1);
+    const cover = (lv, cx, cy) => {
+      const { data, width: s } = t.mipmaps[lv]; let n = 0;
+      for (let y = cy * s; y < (cy + 0.5) * s; y++) for (let x = cx * s; x < (cx + 0.5) * s; x++) if (data[(y * s + x) * 4 + 3] > 127) n++;
+      return n / (s * s / 4);
+    };
+    for (const [cx, cy] of [[0, 0], [0.5, 0], [0, 0.5], [0.5, 0.5]]) {
+      const c0 = cover(0, cx, cy);
+      expect(c0).toBeGreaterThan(0.15);
+      expect(c0).toBeLessThan(0.7);
+      for (const lv of [1, 2, 3, 4, 5]) expect(Math.abs(cover(lv, cx, cy) - c0)).toBeLessThan(0.08);
+    }
+  });
+
+  it('the plant atlas has every cell drawn, and green stalks under coloured petals', () => {
+    const t = plantAtlas(), N = LEAF_ATLAS_SIZE, { data } = t.mipmaps[0];
+    expect(plantAtlas()).toBe(t);
+    for (const [cx, cy, w, blooms] of [[0, 0, 2, 0], [2, 0, 2, 0], [0, 1, 1, 0], [1, 1, 1, 1], [2, 1, 1, 1], [3, 1, 1, 0]]) {
+      let n = 0, green = 0, lit = 0;
+      for (let y = cy * N / 2; y < (cy + 1) * N / 2; y++) for (let x = cx * N / 4; x < (cx + w) * N / 4; x++) {
+        const o = (y * N + x) * 4;
+        if (data[o + 3] > 127) { n++; if (data[o] < 51) green++; else lit++; }
+      }
+      expect(n / (w * N * N / 8)).toBeGreaterThan(0.12);
+      expect(lit).toBeGreaterThan(200);
+      if (blooms) expect(green).toBeGreaterThan(200);
+    }
   });
 
   it('a near tree builds within a time slice', () => {
@@ -181,7 +250,8 @@ describe('pedestrians: parts and looks', () => {
     const src = readFileSync(new URL('../../src/world/materials.js', import.meta.url), 'utf8');
     expect(src).toMatch(/aPart/);
     expect(src).toMatch(/aPed\.w/);
-    expect(src).toMatch(/pp-props-6/);
-    expect(src).toMatch(/ppLeaf/);
+    expect(src).toMatch(/pp-props-8/);
+    expect(src).toMatch(/ppFoliageColor\(/); // leaves: shaders/foliage.js
+    expect(LEAF_GLSL).toMatch(/ppLeaf\(/);
   });
 });

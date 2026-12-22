@@ -51,16 +51,16 @@ describe('post resize (Review Focus 5)', () => {
     const composer = mockComposer();
     const post = createPost(mockRenderer(2), {}, {}, { makeComposer: () => composer });
     post.resize(1234, 567);
-    expect(composer.setPixelRatio).toHaveBeenLastCalledWith(2);
+    expect(composer.setPixelRatio).toHaveBeenLastCalledWith(1.75);
     expect(composer.setSize).toHaveBeenLastCalledWith(1234, 567);
     post.resize(300, 200);
     expect(composer.setSize).toHaveBeenLastCalledWith(300, 200);
   });
-  it('caps the composer pixel ratio at 2', () => {
+  it('caps the composer pixel ratio: past 1.75 more pixels only cost', () => {
     const composer = mockComposer();
     const post = createPost(mockRenderer(3), {}, {}, { makeComposer: () => composer });
     post.resize(100, 100);
-    expect(composer.setPixelRatio).toHaveBeenLastCalledWith(2);
+    expect(composer.setPixelRatio).toHaveBeenLastCalledWith(1.75);
   });
   it('builds render -> bloom -> final chain', () => {
     const composer = mockComposer();
@@ -89,6 +89,62 @@ describe('quality auto-drop', () => {
   });
 });
 
+describe('quality reacts quickly, but never to a hitch', () => {
+  const run = (q, seconds, dt) => { let t = 0; while (t < seconds) { t += dt; if (q.sample(dt)) return t; } return null; };
+  it('a far too slow device is helped after about a second', () => {
+    const q = createQuality({ warmup: 0 });
+    expect(run(q, 5, 0.035)).toBeLessThan(1.1);
+    expect(q.level).toBe(1);
+  });
+  it('a slightly slow one gets the whole window', () => {
+    const q = createQuality({ warmup: 0 });
+    expect(run(q, 5, 0.023)).toBeGreaterThan(1.9);
+    expect(q.level).toBe(1);
+  });
+  it('a hopeless one goes straight to level 0', () => {
+    const q = createQuality({ warmup: 0 });
+    run(q, 5, 0.08);
+    expect([q.level, q.renderScale]).toEqual([0, 1]);
+  });
+  it('one long frame is no slow device', () => {
+    const q = createQuality({ warmup: 0 });
+    for (let i = 0; i < 2000; i++) q.sample(i % 400 === 50 ? 0.5 : 0.014);
+    expect(q.level).toBe(2);
+  });
+  it('the frames right after its own change are not judged', () => {
+    const q = createQuality({ warmup: 0 });
+    run(q, 5, 0.035);
+    for (let i = 0; i < 4; i++) expect(q.sample(0.12)).toBe(false);
+    for (let i = 0; i < 1000; i++) q.sample(0.014);
+    expect(q.level).toBe(1);
+  });
+  it('never climbs back', () => {
+    const q = createQuality({ warmup: 0 });
+    let last = q.level * 2 + q.renderScale;
+    for (let i = 0; i < 6000; i++) {
+      q.sample(Math.floor(i / 300) % 2 ? 0.04 : 0.01);
+      const now = q.level * 2 + q.renderScale;
+      expect(now).toBeLessThanOrEqual(last);
+      last = now;
+    }
+  });
+});
+
+describe('last resort below level 0', () => {
+  it('lowers the render scale once, only after every level is spent', () => {
+    const q = createQuality({ window: 0.5, warmup: 0 });
+    const seen = [];
+    for (let i = 0; i < 5000; i++) if (q.sample(0.05)) seen.push([q.level, q.renderScale]);
+    expect(seen).toEqual([[1, 1], [0, 1], [0, 0.75]]);
+  });
+  it('reaches the composer as a smaller pixel ratio', () => {
+    const composer = mockComposer();
+    const post = createPost(mockRenderer(2), {}, {}, { makeComposer: () => composer });
+    post.setQuality(0, 0.75);
+    expect(composer.setPixelRatio).toHaveBeenLastCalledWith(0.75);
+  });
+});
+
 describe('wrapAround', () => {
   it('keeps a value within [c - half, c + half)', () => {
     expect(wrapAround(10, 0, 100)).toBeCloseTo(10);
@@ -107,6 +163,15 @@ describe('msaaSamples', () => {
 });
 
 describe('post quality', () => {
+  it('level 0 renders fewer pixels than the screen has, also on a 1x screen', () => {
+    const composer = mockComposer();
+    const post = createPost(mockRenderer(1), {}, {}, { makeComposer: () => composer });
+    post.setQuality(1);
+    expect(composer.setPixelRatio).toHaveBeenLastCalledWith(1);
+    post.setQuality(0);
+    expect(composer.setPixelRatio.mock.lastCall[0]).toBeLessThan(1);
+    expect(composer.setPixelRatio.mock.lastCall[0]).toBeGreaterThan(0.75);
+  });
   it('setQuality re-applies size through the composer', () => {
     const composer = mockComposer();
     const post = createPost(mockRenderer(2), {}, {}, { makeComposer: () => composer });

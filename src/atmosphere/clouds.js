@@ -1,8 +1,9 @@
-// Layered soft clouds: one InstancedMesh of camera-facing billboards with a
-// procedural shader, lit by the palette's sun color. Wraps around the camera.
+// Clouds: the baked shape map, the slow drift, and the light on them. They are
+// drawn by the sky dome itself (shaders/clouds.js), so they cost no draw call,
+// sit behind everything, and veil the sun and the stars properly.
 import * as THREE from 'three';
-import { rngFor } from '../core/rng.js';
-import { cloudVertex, cloudFragment } from './shaders/clouds.js';
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import { cloudBakeVertex, cloudBakeFragment } from './shaders/clouds.js';
 
 /** Wrap v into [center - half, center + half). */
 export function wrapAround(v, center, half) {
@@ -10,81 +11,60 @@ export function wrapAround(v, center, half) {
   return center + ((((v - center + half) % span) + span) % span) - half;
 }
 
-const HALF = 1500; // m, half-size of the wrapping tile
+const MAP_SIZE = 1024;
+// The offsets wrap where every sampling scale of the map repeats closely enough
+// never to matter: far beyond a flight.
+const HALF = 4.0e6;
+const DRIFT = [5.5, 1.6];       // m/s, cumulus
+const DRIFT_HIGH = [13, -4];    // m/s, cirrus
+const START = [2300, 5200, 9000, 4000]; // which piece of the sky the flight begins under
 
-export function createClouds({ count = 44 } = {}) {
-  const rand = rngFor('atmosphere', 'clouds');
-  const geo = new THREE.InstancedBufferGeometry();
-  const quad = new THREE.PlaneGeometry(1, 1);
-  geo.index = quad.index;
-  geo.setAttribute('position', quad.getAttribute('position'));
-  const base = new Float32Array(count * 3);
-  const shape = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) {
-    const streak = rand() < 0.3;
-    // Keep a clear column right overhead; clouds sit around and ahead.
-    let x, z;
-    do { x = (rand() * 2 - 1) * HALF; z = (rand() * 2 - 1) * HALF; } while (Math.hypot(x, z) < 250);
-    base[i * 3] = x;
-    base[i * 3 + 1] = streak ? 260 + rand() * 220 : 150 + rand() * 220;
-    base[i * 3 + 2] = z;
-    const w = streak ? 420 + rand() * 380 : 170 + rand() * 230;
-    shape[i * 3] = w;
-    shape[i * 3 + 1] = streak ? w * (0.1 + rand() * 0.08) : w * (0.32 + rand() * 0.2);
-    shape[i * 3 + 2] = rand() * 10;
-  }
-  geo.setAttribute('aBase', new THREE.InstancedBufferAttribute(base, 3));
-  geo.setAttribute('aShape', new THREE.InstancedBufferAttribute(shape, 3));
-  geo.instanceCount = count;
-
-  const uniforms = {
-    uCam: { value: new THREE.Vector3() },
-    uHalf: { value: HALF },
-    uTime: { value: 0 },
-    uSunDir: { value: new THREE.Vector3(0, 0.2, -1).normalize() },
-    uLit: { value: new THREE.Color() },
-    uShade: { value: new THREE.Color() },
-    uHorizon: { value: new THREE.Color() },
-    uScatter: { value: new THREE.Color() },
-    uOpacity: { value: 0.9 },
-  };
-  const material = new THREE.ShaderMaterial({
-    name: 'AtmosphereClouds',
-    uniforms,
-    vertexShader: cloudVertex,
-    fragmentShader: cloudFragment,
-    transparent: true,
-    premultipliedAlpha: true,
-    blending: THREE.CustomBlending,
-    blendSrc: THREE.OneFactor,
-    blendDst: THREE.OneMinusSrcAlphaFactor,
-    depthWrite: false,
-    fog: false,
-    toneMapped: false,
+function bakeMap(renderer) {
+  const rt = new THREE.WebGLRenderTarget(MAP_SIZE, MAP_SIZE, {
+    wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping,
+    minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
+    generateMipmaps: true, depthBuffer: false,
   });
-  const mesh = new THREE.Mesh(geo, material);
-  mesh.name = 'clouds';
-  mesh.frustumCulled = false;
-  mesh.renderOrder = -900;
+  rt.texture.name = 'cloud-map';
+  const quad = new FullScreenQuad(new THREE.ShaderMaterial({
+    name: 'AtmosphereCloudBake', vertexShader: cloudBakeVertex, fragmentShader: cloudBakeFragment,
+    depthTest: false, depthWrite: false, toneMapped: false,
+  }));
+  const prev = renderer.getRenderTarget();
+  renderer.setRenderTarget(rt);
+  quad.render(renderer);
+  renderer.setRenderTarget(prev);
+  quad.material.dispose(); quad.dispose();
+  return rt.texture;
+}
 
-  const tmp = new THREE.Color();
+/** Uniforms for the sky dome (CLOUDS_GLSL) and their per-frame update. */
+export function createClouds() {
+  const uniforms = {
+    cloudMap: { value: null },
+    cloudOffset: { value: new THREE.Vector4(...START) },
+    cloudParams: { value: new THREE.Vector4(0.6, 0.5, 1, 0.0013) },
+    cloudSun: { value: new THREE.Color() },
+    cloudAmbient: { value: new THREE.Color() },
+    cloudBelow: { value: new THREE.Color() },
+  };
+  let time = 0;
   return {
-    mesh,
     uniforms,
-    update(palette, sunDir, scatterColor, cameraPos, dt) {
-      uniforms.uCam.value.copy(cameraPos);
-      uniforms.uTime.value += dt;
-      uniforms.uSunDir.value.copy(sunDir);
-      // Lit side: sun color over the warm horizon; shade: sky top into fog.
-      const sunK = Math.min(1.2, palette.sunIntensity / 2.4);
-      uniforms.uLit.value.copy(palette.skyHorizon).multiplyScalar(0.55)
-        .add(tmp.copy(palette.sunColor).multiplyScalar(0.75 * sunK));
-      uniforms.uShade.value.copy(palette.skyTop).lerp(palette.fogColor, 0.45)
-        .lerp(palette.hemiGround, 0.25);
-      uniforms.uHorizon.value.copy(palette.fogColor).lerp(palette.skyHorizon, 0.4);
-      uniforms.uScatter.value.copy(scatterColor);
-      // Thin out a little at blue hour so the stars come through.
-      uniforms.uOpacity.value = 0.92 - 0.3 * palette.starAlpha;
+    /** Bake the shape map (once). */
+    init(renderer) { uniforms.cloudMap.value ??= bakeMap(renderer); },
+    /** pixelAngle: angular size of a pixel, radians (picks the mip level). */
+    update(palette, cameraPos, dt, pixelAngle) {
+      time += dt;
+      const o = uniforms.cloudOffset.value;
+      o.x = wrapAround(START[0] + cameraPos.x - time * DRIFT[0], 0, HALF);
+      o.y = wrapAround(START[1] + cameraPos.z - time * DRIFT[1], 0, HALF);
+      o.z = wrapAround(START[2] + cameraPos.x - time * DRIFT_HIGH[0], 0, HALF);
+      o.w = wrapAround(START[3] + cameraPos.z - time * DRIFT_HIGH[1], 0, HALF);
+      uniforms.cloudParams.value.set(palette.cloudCover, palette.cirrusCover, 1 - 0.35 * palette.starAlpha, pixelAngle);
+      uniforms.cloudSun.value.copy(palette.cloudSun).multiplyScalar(palette.cloudSunIntensity);
+      uniforms.cloudAmbient.value.copy(palette.cloudShade);
+      uniforms.cloudBelow.value.copy(palette.cloudBelow);
     },
   };
 }

@@ -32,8 +32,9 @@ describe('facade shader is NaN-proof (source checks)', () => {
   it('every pow() base in the facade code is clamped or provably non-negative', () => {
     const body = src.slice(src.indexOf('float kBits'));
     const bases = [...body.matchAll(/pow\(([^,]+(?:\([^)]*\))?[^,]*),/g)].map((m) => m[1].trim());
-    expect(bases.length).toBeGreaterThan(0);
-    for (const b of bases) expect(b).toMatch(/^(max|clamp)\(/);
+    for (const b of bases) expect(b).toMatch(/^(max|clamp)\(/); // (none at all is fine)
+    // roots only of guarded values
+    for (const m of body.matchAll(/inversesqrt\((\w+)\)/g)) expect(body).toMatch(new RegExp(`${m[1]} > 1e-20 \\?`));
   });
 
   it('wall pixels never take window emission, and a bad value falls back to the plain wall', () => {
@@ -96,9 +97,16 @@ describe('street life keeps to streets that exist', () => {
     life.dispose();
   });
 
-  it('pedestrians cast no shadows (the depth pass cannot hide their per-instance parts)', () => {
+  it('pedestrians cast shadows only through a depth pass that poses them and hides the parts they do not carry', () => {
     const life = createLife(new Group(), createMaterials());
-    expect(life.meshes.find((m) => m.name === 'pedestrians').castShadow).toBe(false);
+    const peds = life.meshes.find((m) => m.name === 'pedestrians');
+    if (peds.castShadow) {
+      const sh = { uniforms: {}, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '' };
+      peds.customDepthMaterial.onBeforeCompile(sh);
+      expect(sh.vertexShader).toMatch(/ppShown\(\)/);
+      expect(sh.vertexShader).toMatch(/ppPerson\(transformed/);
+      expect(sh.uniforms.uTime).toBeTruthy();
+    }
     life.dispose();
   });
 

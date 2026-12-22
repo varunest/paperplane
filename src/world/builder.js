@@ -10,6 +10,10 @@
 // Anchors: `G.anchor(kind, data)` records points of interest (chimneys,
 // perches, blossom crowns, sidewalks...) that end up in the geometry's
 // userData.anchors, so the moving life can find them in the built meshes.
+//
+// Surfaces: `G.surf(SURF.WOOD, a, b, c)` says what the next vertices are made of
+// (kinds: surf.js; shaders/surface.js draws them). Four bytes a vertex, and only once a builder uses
+// it: without it everything is SURF.PLAIN.
 import { BufferGeometry, BufferAttribute, Color, IcosahedronGeometry, Box3, Sphere, Vector3 } from 'three';
 
 const _c = new Color();
@@ -52,14 +56,14 @@ const ICO = [0, 1].map((d) => {
 const SLICE = 65536;      // floats moved per slice
 const SLICE_EVERY = 4096; // floats written between slices
 class Buf {
-  constructor(n) { this.a = new Float32Array(n); this.i = 0; this.prev = null; this.done = 0; this.tick = 0; }
+  constructor(n, T = Float32Array) { this.T = T; this.a = new T(n); this.i = 0; this.prev = null; this.done = 0; this.tick = 0; }
   room(k) {
     if (this.prev && (this.tick += k) >= SLICE_EVERY) { this.tick = 0; this._move(SLICE); }
     if (this.i + k <= this.a.length) return;
     this._move(Infinity);
     let cap = this.a.length * 2;
     while (cap < this.i + k) cap *= 2;
-    const b = new Float32Array(cap);
+    const b = new this.T(cap);
     if (this.i <= SLICE) b.set(this.a.subarray(0, this.i));
     else { this.prev = this.a; this.done = 0; this.end = this.i; this.tick = 0; }
     this.a = b;
@@ -101,6 +105,8 @@ export class Geo {
     this.sw = opts.sway ? new Buf(st(4096 * 2, 3)) : null;
     this.lf = null;   // lazy: foliage card (u, v, kind), see card()
     this.L = null;
+    this.su = null;   // lazy: surface kind + three parameters, packed in 4 bytes, see surf()
+    this.sf = 0;
     this.n = 0;
     this.c = [1, 1, 1];
     this.e = [0, 0, 0, 0];
@@ -135,6 +141,12 @@ export class Geo {
     return this;
   }
 
+  /** What the next vertices are made of: a SURF kind and three byte parameters (0..255). */
+  surf(kind = 0, a = 0, b = 0, c = 0) {
+    this.sf = (kind & 255) | ((a & 255) << 8) | ((b & 255) << 16) | ((c & 255) << 24);
+    return this;
+  }
+
   /** push one vertex; fu/fv are facade uv (only used with opts.facade), sw = sway amount */
   v(x, y, z, nx, ny, nz, fu = 0, fv = 0, sw = 0) {
     this.n++;
@@ -163,6 +175,11 @@ export class Geo {
       a = Lb.a; i = Lb.i; const l = this.L;
       if (l) { a[i] = l[0]; a[i + 1] = l[1]; a[i + 2] = l[2]; } else { a[i] = 0; a[i + 1] = 0; a[i + 2] = 0; }
       Lb.i = i + 3;
+    }
+    if (this.sf || this.su) {
+      if (!this.su) { this.su = new Buf(Math.max(5000, this.n * 2), Int32Array); this.su.i = this.n - 1; }
+      const U = this.su; U.room(1);
+      U.a[U.i++] = this.sf;
     }
     const k = sw || this.swayK;
     if (k && !this.sw) this._startSway(this.n - 1); // this vertex is written below
@@ -473,6 +490,10 @@ export class Geo {
     if (this.em) g.setAttribute('aEmit', new BufferAttribute(this.em.view(), 4));
     if (this.sw) g.setAttribute('aSway', new BufferAttribute(this.sw.view(), 2));
     if (this.lf) g.setAttribute('aLeaf', new BufferAttribute(this.lf.view(), 3));
+    if (this.su) {
+      const u = this.su.view(); // kind in the first byte (every WebGL platform is little-endian)
+      g.setAttribute('aSurf', new BufferAttribute(new Uint8Array(u.buffer, u.byteOffset, u.length * 4), 4));
+    }
     if (this.anchors) g.userData.anchors = this.anchors;
     // bounds: kept up as the vertices were written
     const x0 = this.bx0, y0 = this.by0, z0 = this.bz0, x1 = this.bx1, y1 = this.by1, z1 = this.bz1;

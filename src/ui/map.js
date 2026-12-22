@@ -8,11 +8,12 @@
 //   winds: the world's live WindSource[] (world.getWindSources()), inked as the air.)
 //
 // Layers, composed at <= 20 Hz and only when something moved meaningfully:
-//   paper   (baked per size / palette step): deckled sheet, drop shadow, grain, mottling
+//   paper   (baked per size): the letter's own paper (paper.js), hand cut, with a soft layered shadow
 //   ink     (baked per ~100 m of travel / palette step): blocks, river, park, plaza, world-aligned
 //           -> drawn rotated so the heading is up, multiplied into the paper
-//   air     (each redraw): the wind, hand-inked and drifting gently (streams, thermals,
-//           crosswinds, downdrafts in view; faded with distance, strong ones darker)
+//   air     (each redraw): the wind in watercolour, drifting gently: tapered brush marks run
+//           downstream, warm blots bloom where air rises, cool ones where it sinks
+//           (faded with distance, strong ones darker)
 //   marks   (each redraw): her sealed envelope (or an edge pointer toward her), the plane glyph
 //   crease  (baked per size): the fold cross and a soft edge tone, over everything
 // update() itself never allocates; bakes do (rarely). The ink is baked into a
@@ -24,6 +25,7 @@ import {
   headingFromVelocity, inkColors, extractAreaSteps, inkTarget, needsRecut, hash01,
   selectWinds, polyLength, polyAt, mapOpacity, duskOf,
 } from './mapCore.js';
+import { paperTile } from './paper.js';
 
 const DRAW_INTERVAL = 50;   // ms: at most 20 Hz
 const BAKE_BUDGET = 0.7;    // ms of ink baking per frame (a step may overrun a little)
@@ -56,11 +58,25 @@ export function createPaperMap(root) {
   const col = inkColors(0);
   // colour strings for the per-redraw marks, rebuilt only when the colours step
   const sty = {};
+  // a drop of watercolour, dried: a pale middle, pigment gathered at an uneven rim
+  const blotLift = document.createElement('canvas'), blotSink = document.createElement('canvas');
+  const blot = (cv, c) => {
+    const N = 96, R = N / 2;
+    cv.width = cv.height = N; // (also clears it)
+    const g = cv.getContext('2d');
+    for (let k = 0; k < 3; k++) {
+      const x = R + (hash01(k, 1, 7) - 0.5) * 9, y = R + (hash01(k, 2, 7) - 0.5) * 9, r = R * (0.72 + hash01(k, 3, 7) * 0.16);
+      const q = g.createRadialGradient(x, y, 0, x, y, r);
+      q.addColorStop(0, rgba(c, 0.3)); q.addColorStop(0.55, rgba(c, 0.2)); q.addColorStop(0.84, rgba(c, 0.3)); q.addColorStop(0.93, rgba(c, 0.17)); q.addColorStop(1, rgba(c, 0));
+      g.fillStyle = q; g.fillRect(0, 0, N, N);
+    }
+  };
   const restyle = () => {
     sty.paper = rgba(col.paper, 1);
     sty.halo = rgba(col.paper, 0.75);
     sty.wind = rgba(col.wind, 1); sty.lift = rgba(col.lift, 1); sty.sink = rgba(col.sink, 1);
     sty.wingL = rgba(col.ink, 0.92); sty.wingR = rgba(col.ink, 0.66); sty.keel = rgba(col.paper, 0.85);
+    blot(blotLift, col.lift); blot(blotSink, col.sink);
     sty.envInk = rgba(col.ink, 0.85); sty.seal = rgba(col.seal, 1); sty.chevron = rgba(col.seal, 0.95);
   };
   restyle();
@@ -83,7 +99,7 @@ export function createPaperMap(root) {
   const picks = [];      // reusable {w, a, e} records (selectWinds)
   const lens = new WeakMap(); // stream polyline lengths (sources are immutable once placed)
   // dash patterns, rebuilt on resize (setLineDash keeps a copy; no per-draw arrays)
-  let dashFlow = [3, 6], dashSink = [1, 2.2];
+  let dashSink = [1, 2.2];
   let nightK = 1;       // stroke weight of the air (1 by day)
   let airCount = 0;     // wind sources inked on the last redraw (they animate: keep redrawing)
   const _p = pathPoint(0);
@@ -92,7 +108,7 @@ export function createPaperMap(root) {
   // ------------------------------------------------------------ paper bake
   function deckledPath(x0, y0, size, r, seed) {
     const p = new Path2D();
-    const step = 3 * dpr, amp = 0.45 * dpr;
+    const step = 3 * dpr, amp = 0.2 * dpr;
     const n = Math.max(4, Math.round((size - 2 * r) / step));
     const edge = (k, t) => (hash01(seed, k, Math.round(t * 1000)) * 2 - 1) * amp;
     p.moveTo(x0 + r, y0 + edge(0, 0));
@@ -108,84 +124,40 @@ export function createPaperMap(root) {
     return p;
   }
 
-  let grainCv = null;
-  function bakeGrain() {
-    grainCv = document.createElement('canvas');
-    grainCv.width = grainCv.height = W;
-    const g = grainCv.getContext('2d');
-    // soft mottling: a tiny noise field scaled up smoothly
-    const m = document.createElement('canvas');
-    m.width = m.height = 14;
-    const mg = m.getContext('2d');
-    const md = mg.createImageData(14, 14);
-    for (let i = 0; i < 14 * 14; i++) {
-      const v = hash01(i, 3, 17);
-      md.data[i * 4] = 120; md.data[i * 4 + 1] = 90; md.data[i * 4 + 2] = 60;
-      md.data[i * 4 + 3] = Math.round(v * 26);
-    }
-    mg.putImageData(md, 0, 0);
-    g.imageSmoothingEnabled = true;
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(m, 0, 0, W, W);
-    // fine grain
-    const id = g.getImageData(0, 0, W, W);
-    const d = id.data;
-    for (let i = 0; i < W * W; i++) {
-      const v = hash01(i, 11, 5);
-      if (v < 0.5) continue;
-      const dark = v > 0.82;
-      const a = dark ? (v - 0.82) * 90 : (v - 0.5) * 22;
-      const o = i * 4;
-      const t = a / 255, keep = d[o + 3] / 255;
-      const na = t + keep * (1 - t);
-      if (na <= 0) continue;
-      const cr = dark ? 90 : 255, cg = dark ? 70 : 250, cb = dark ? 50 : 240;
-      d[o] = (cr * t + d[o] * keep * (1 - t)) / na;
-      d[o + 1] = (cg * t + d[o + 1] * keep * (1 - t)) / na;
-      d[o + 2] = (cb * t + d[o + 2] * keep * (1 - t)) / na;
-      d[o + 3] = na * 255;
-    }
-    g.putImageData(id, 0, 0);
-    // a few long paper fibres
-    g.lineCap = 'round';
-    for (let k = 0; k < 9; k++) {
-      const x = hash01(k, 1, 41) * W, y = hash01(k, 2, 41) * W;
-      const a = hash01(k, 3, 41) * Math.PI, L = (10 + hash01(k, 4, 41) * 20) * dpr;
-      g.strokeStyle = `rgba(110,80,50,${0.05 + hash01(k, 5, 41) * 0.05})`;
-      g.lineWidth = 0.5 * dpr;
-      g.beginPath();
-      g.moveTo(x, y);
-      g.quadraticCurveTo(x + Math.cos(a) * L * 0.5 + 2 * dpr, y + Math.sin(a) * L * 0.5, x + Math.cos(a) * L, y + Math.sin(a) * L);
-      g.stroke();
-    }
-  }
-
   const shadowCv = document.createElement('canvas');
   function bakeShadow() {
     shadowCv.width = shadowCv.height = W;
     const g = shadowCv.getContext('2d');
-    g.shadowColor = 'rgba(30,18,10,0.30)';
-    g.shadowBlur = 7 * dpr;
-    g.shadowOffsetY = 2 * dpr;
     g.fillStyle = 'rgb(236,226,206)';
-    g.fill(sheetPath);
+    // the soft fall away from the light, then the contact
+    for (const [a, blur, dx, dy] of [[0.24, 7, 1.4, 2.6], [0.34, 1.6, 0.3, 0.7]]) {
+      g.shadowColor = `rgba(44,24,14,${a})`;
+      g.shadowBlur = blur * dpr; g.shadowOffsetX = dx * dpr; g.shadowOffsetY = dy * dpr;
+      g.fill(sheetPath);
+    }
   }
 
+  // paper and light, multiplied over the flat paper colour (which follows the palette per draw)
   function bakePaper() {
     paperCv.width = paperCv.height = W;
     const g = paperCv.getContext('2d');
     g.clearRect(0, 0, W, W);
     const o = PAD * dpr;
-    // colour-free tone over the paper fill (the fill itself follows the palette per draw)
     g.save();
     g.clip(sheetPath);
-    // aged warmth toward the edges
-    const rg = g.createRadialGradient(W / 2, W / 2, sheet * 0.2, W / 2, W / 2, sheet * 0.75);
-    rg.addColorStop(0, 'rgba(255,255,255,0.18)');
-    rg.addColorStop(1, 'rgba(150,108,72,0.14)');
-    g.fillStyle = rg;
-    g.fillRect(o, o, sheet, sheet);
-    g.drawImage(grainCv, 0, 0);
+    g.save();
+    g.scale(0.5 * dpr, 0.5 * dpr); // a small sheet: finer fibre
+    g.fillStyle = g.createPattern(paperTile(), 'repeat');
+    g.fillRect(0, 0, W * 2 / dpr, W * 2 / dpr);
+    g.restore();
+    g.globalCompositeOperation = 'multiply';
+    // light from the upper left; aged warmth toward the edges
+    const lg = g.createLinearGradient(o, o, o + sheet * 0.8, o + sheet);
+    lg.addColorStop(0, 'rgb(255,255,252)'); lg.addColorStop(0.5, 'rgb(252,247,238)'); lg.addColorStop(1, 'rgb(228,215,200)');
+    g.fillStyle = lg; g.fillRect(o, o, sheet, sheet);
+    const rg = g.createRadialGradient(W / 2, W / 2, sheet * 0.36, W / 2, W / 2, sheet * 0.76);
+    rg.addColorStop(0, 'rgba(178,132,88,0)'); rg.addColorStop(1, 'rgba(178,132,88,0.2)');
+    g.fillStyle = rg; g.fillRect(o, o, sheet, sheet);
     g.restore();
   }
 
@@ -195,22 +167,25 @@ export function createPaperMap(root) {
     g.clearRect(0, 0, W, W);
     g.save();
     g.clip(sheetPath);
-    const o = PAD * dpr, m = W / 2;
-    // the sheet was folded in four: each quarter tilts a little differently
-    const tones = [0.035, 0.0, 0.0, 0.05]; // TL, TR, BL, BR (dark)
+    const o = PAD * dpr, m = W / 2, hs = sheet / 2;
+    // folded in four and opened again: each quarter leans its own way to the light
+    const lean = [[0, 0.07], [0.09, 0], [0.02, 0.1], [0.05, 0.15]]; // [near the crease, far] TL TR BL BR
     for (let q = 0; q < 4; q++) {
       const x = q & 1 ? m : o, y = q & 2 ? m : o;
-      if (tones[q] > 0) { g.fillStyle = `rgba(80,55,35,${tones[q]})`; g.fillRect(x, y, sheet / 2, sheet / 2); }
+      const gr = g.createLinearGradient(m, 0, q & 1 ? m + hs : m - hs, 0);
+      gr.addColorStop(0, `rgba(104,72,46,${lean[q][0]})`); gr.addColorStop(1, `rgba(104,72,46,${lean[q][1] * 0.6})`);
+      g.fillStyle = gr; g.fillRect(x, y, hs, hs);
     }
-    // valley folds: a soft shade on one side, a light ridge on the other
+    // valley folds: shade gathering on one side, a lit ridge on the other, the line itself worn
     const fold = (vertical) => {
-      const w = 5 * dpr;
+      const w = 8 * dpr;
       const gr = vertical ? g.createLinearGradient(m - w, 0, m + w, 0) : g.createLinearGradient(0, m - w, 0, m + w);
-      gr.addColorStop(0, 'rgba(80,55,35,0)');
-      gr.addColorStop(0.42, 'rgba(80,55,35,0.10)');
-      gr.addColorStop(0.5, 'rgba(70,48,30,0.16)');
-      gr.addColorStop(0.56, 'rgba(255,255,255,0.32)');
-      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      gr.addColorStop(0, 'rgba(92,62,38,0)');
+      gr.addColorStop(0.4, 'rgba(92,62,38,0.1)');
+      gr.addColorStop(0.47, 'rgba(80,52,32,0.26)');
+      gr.addColorStop(0.52, 'rgba(255,252,244,0.6)');
+      gr.addColorStop(0.64, 'rgba(255,252,244,0.22)');
+      gr.addColorStop(1, 'rgba(255,252,244,0)');
       g.fillStyle = gr;
       if (vertical) g.fillRect(m - w, o, 2 * w, sheet); else g.fillRect(o, m - w, sheet, 2 * w);
     };
@@ -218,13 +193,16 @@ export function createPaperMap(root) {
     fold(false);
     // a worn spot where the folds cross
     const wg = g.createRadialGradient(m, m, 0, m, m, 6 * dpr);
-    wg.addColorStop(0, 'rgba(255,255,255,0.25)');
-    wg.addColorStop(1, 'rgba(255,255,255,0)');
+    wg.addColorStop(0, 'rgba(255,253,247,0.35)');
+    wg.addColorStop(1, 'rgba(255,253,247,0)');
     g.fillStyle = wg;
     g.fillRect(m - 6 * dpr, m - 6 * dpr, 12 * dpr, 12 * dpr);
-    // a hair of ink-darkened edge
-    g.lineWidth = 1.4 * dpr;
-    g.strokeStyle = 'rgba(90,60,40,0.16)';
+    // the thickness of the cut edge: lit above and left, in shade below and right
+    const eg = g.createLinearGradient(o, o, o + sheet, o + sheet);
+    eg.addColorStop(0, 'rgba(255,255,255,0.9)'); eg.addColorStop(0.45, 'rgba(255,255,255,0.3)');
+    eg.addColorStop(0.58, 'rgba(110,76,50,0.2)'); eg.addColorStop(1, 'rgba(96,64,42,0.45)');
+    g.lineWidth = 1.5 * dpr;
+    g.strokeStyle = eg;
     g.stroke(sheetPath);
     g.restore();
   }
@@ -347,6 +325,10 @@ export function createPaperMap(root) {
       g.beginPath();
       g.roundRect?.(x0 + 2 + ox, z0 + 2 + oz, x1 - x0 - 4, z1 - z0 - 4, 3) ?? g.rect(x0 + 2, z0 + 2, x1 - x0 - 4, z1 - z0 - 4);
       g.fill();
+      // the pigment dries darker at the edge of the wash
+      g.strokeStyle = rgba(col.tints[Wa[e + 4]], Wa[e + 5] * 1.5);
+      g.lineWidth = 0.9 * px;
+      g.stroke();
       if (e % 60 === 54) yield;
     }
     yield;
@@ -365,19 +347,25 @@ export function createPaperMap(root) {
       yield;
     }
 
-    // block outlines: the streets, sketched
+    // block outlines: the streets, in pen. Each line is a sliver that swells with the
+    // pressure of the nib and tapers where it lifts, with a hairline under it to hold the ends
     const E = A.edges;
     for (const pass of [1, 0.55]) {
-      g.strokeStyle = rgba(col.ink, pass === 1 ? 0.86 : 0.4);
-      g.lineWidth = (pass === 1 ? 0.9 : 0.7) * px;
+      g.fillStyle = g.strokeStyle = rgba(col.ink, pass === 1 ? 0.88 : 0.42);
+      g.lineWidth = (pass === 1 ? 0.42 : 0.36) * px;
       g.beginPath();
       let n = 0;
       for (let e = 0; e < E.length; e += 7) {
         if (E[e + 6] !== pass) continue;
+        const dx = E[e + 4] - E[e], dz = E[e + 5] - E[e + 1], l = Math.hypot(dx, dz) || 1;
+        const press = (pass === 1 ? 0.75 : 0.45) * (0.55 + 0.9 * hash01(e, 3, 29)) * px;
+        const nx = (-dz / l) * press, nz = (dx / l) * press;
         g.moveTo(E[e], E[e + 1]);
-        g.quadraticCurveTo(E[e + 2], E[e + 3], E[e + 4], E[e + 5]);
-        if (++n % 60 === 0) { g.stroke(); yield; g.beginPath(); }
+        g.quadraticCurveTo(E[e + 2] + nx, E[e + 3] + nz, E[e + 4], E[e + 5]);
+        g.quadraticCurveTo(E[e + 2] - nx, E[e + 3] - nz, E[e], E[e + 1]);
+        if (++n % 60 === 0) { g.fill(); g.stroke(); yield; g.beginPath(); }
       }
+      g.fill();
       g.stroke();
       yield;
     }
@@ -400,48 +388,50 @@ export function createPaperMap(root) {
 
   // ------------------------------------------------------------ marks
   function planeGlyph(g, rot) {
-    const u = dpr * 1.15;
+    const u = dpr * 1.3;
     g.save();
     g.translate(W / 2, W / 2);
-    g.rotate(rot);
-    // soft paper halo so it reads on any street
+    // a little pool of bare paper so it reads on any street
     g.fillStyle = sty.halo;
-    g.beginPath(); g.arc(0, 0.5 * u, 6.5 * u, 0, Math.PI * 2); g.fill();
-    // folded dart: two wings meeting at the keel
-    g.lineJoin = 'round';
+    g.globalAlpha = 0.5;
+    g.beginPath(); g.arc(0, 0, 8.5 * u, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(0, 0, 6.4 * u, 0, Math.PI * 2); g.fill();
+    g.globalAlpha = 1;
+    g.rotate(rot);
+    // the folded dart from above: two swept wings, the keel between them left as paper
     g.fillStyle = sty.wingL;
-    g.beginPath();
-    g.moveTo(0, -6 * u); g.lineTo(-4.4 * u, 4.6 * u); g.lineTo(0, 2.6 * u); g.closePath();
-    g.fill();
+    g.beginPath(); g.moveTo(-0.25 * u, -7 * u); g.quadraticCurveTo(-2.7 * u, -1 * u, -4.9 * u, 4.6 * u); g.lineTo(-0.9 * u, 3.1 * u); g.closePath(); g.fill();
     g.fillStyle = sty.wingR;
-    g.beginPath();
-    g.moveTo(0, -6 * u); g.lineTo(4.4 * u, 4.6 * u); g.lineTo(0, 2.6 * u); g.closePath();
-    g.fill();
-    g.strokeStyle = sty.keel;
-    g.lineWidth = 0.6 * u;
-    g.beginPath(); g.moveTo(0, -5.2 * u); g.lineTo(0, 2.4 * u); g.stroke();
+    g.beginPath(); g.moveTo(0.25 * u, -7 * u); g.quadraticCurveTo(2.7 * u, -1 * u, 4.9 * u, 4.6 * u); g.lineTo(0.9 * u, 3.1 * u); g.closePath(); g.fill();
+    g.fillStyle = sty.wingL;
+    g.beginPath(); g.moveTo(0, -4.6 * u); g.lineTo(0.42 * u, 4.4 * u); g.lineTo(-0.42 * u, 4.4 * u); g.closePath(); g.fill();
     g.restore();
   }
 
   function envelope(g, x, y, scale, alpha) {
     const u = dpr * scale;
-    const w = 10 * u, h = 7 * u;
+    const w = 12 * u, h = 8.2 * u;
     g.save();
     g.translate(x, y);
     g.rotate(-0.06);
     g.globalAlpha = alpha;
-    g.shadowColor = 'rgba(40,25,15,0.25)';
-    g.shadowBlur = 2.5 * dpr;
-    g.shadowOffsetY = 0.6 * dpr;
-    g.fillStyle = 'rgb(255,250,240)';
+    g.shadowColor = 'rgba(44,24,14,0.4)';
+    g.shadowBlur = 2.2 * dpr;
+    g.shadowOffsetX = 0.4 * dpr;
+    g.shadowOffsetY = 0.9 * dpr;
+    g.fillStyle = 'rgb(255,251,242)';
     g.fillRect(-w / 2, -h / 2, w, h);
     g.shadowColor = 'transparent';
     g.strokeStyle = sty.envInk;
-    g.lineWidth = 0.7 * dpr;
+    g.lineJoin = 'round';
+    g.lineWidth = 0.6 * dpr;
     g.strokeRect(-w / 2, -h / 2, w, h);
-    g.beginPath(); g.moveTo(-w / 2, -h / 2); g.lineTo(0, h * 0.12); g.lineTo(w / 2, -h / 2); g.stroke();
+    g.beginPath(); g.moveTo(-w / 2, -h / 2); g.lineTo(0, h * 0.14); g.lineTo(w / 2, -h / 2); g.stroke();
+    // sealed with wax, a glint on its shoulder
     g.fillStyle = sty.seal;
-    g.beginPath(); g.arc(0, h * 0.12, 1.7 * u, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(0, h * 0.12, 2 * u, 0, Math.PI * 2); g.fill();
+    g.fillStyle = 'rgba(255,226,208,0.55)';
+    g.beginPath(); g.arc(-0.6 * u, h * 0.12 - 0.7 * u, 0.55 * u, 0, Math.PI * 2); g.fill();
     g.restore();
   }
 
@@ -469,11 +459,31 @@ export function createPaperMap(root) {
     out.x += W / 2; out.y += W / 2;
     return out;
   }
-  function chevron(g, x, y, ux, uy, size) {
-    // a small open arrowhead pointing along (ux, uy)
-    const bx = x - ux * size, by = y - uy * size;
-    const nx = -uy * size * 0.62, ny = ux * size * 0.62;
-    g.moveTo(bx + nx, by + ny); g.lineTo(x, y); g.lineTo(bx - nx, by - ny);
+  // One loaded brush stroke along a stream, from d0 to d1 m: thin where the brush
+  // touches down, fullest near the head, so the taper itself says which way it runs.
+  const BN = 13;
+  const bx = new Float32Array(BN), by = new Float32Array(BN), bnx = new Float32Array(BN), bny = new Float32Array(BN);
+  const BW = new Float32Array(BN);
+  for (let k = 0; k < BN; k++) { const u = k / (BN - 1); BW[k] = 1.25 * u * Math.sqrt(1 - u * u * u * u); }
+  function brushPoints(P, d0, d1, px, pz, ppm) {
+    for (let k = 0; k < BN; k++) {
+      polyAt(P, d0 + (d1 - d0) * (k / (BN - 1)), _a);
+      toMap(_a.x, _a.z, px, pz, ppm, _m2);
+      bx[k] = _m2.x; by[k] = _m2.y;
+    }
+    for (let k = 0; k < BN; k++) {
+      const a = k ? k - 1 : 0, b = k < BN - 1 ? k + 1 : k;
+      const dx = bx[b] - bx[a], dy = by[b] - by[a], l = Math.hypot(dx, dy) || 1;
+      bnx[k] = -dy / l; bny[k] = dx / l;
+    }
+  }
+  function brush(g, w) {
+    g.beginPath();
+    g.moveTo(bx[0], by[0]);
+    for (let k = 1; k < BN; k++) g.lineTo(bx[k] + bnx[k] * BW[k] * w, by[k] + bny[k] * BW[k] * w);
+    for (let k = BN - 2; k > 0; k--) g.lineTo(bx[k] - bnx[k] * BW[k] * w, by[k] - bny[k] * BW[k] * w);
+    g.closePath();
+    g.fill();
   }
   function drawStream(g, w, a, e, px, pz, ppm, t) {
     const P = w.points;
@@ -481,41 +491,29 @@ export function createPaperMap(root) {
     let L = lens.get(w);
     if (L === undefined) { L = polyLength(P); lens.set(w, L); }
     if (!(L > 1)) return;
-    // the body of the air: a soft wide wash as wide as the stream (min 2.5 css px)
+    // the body of the air: a wet wash as wide as the stream, softer at its edge
     g.beginPath();
     for (let k = 0; k < P.length; k++) {
       toMap(P[k].x, P[k].z, px, pz, ppm, _m2);
       if (k) g.lineTo(_m2.x, _m2.y); else g.moveTo(_m2.x, _m2.y);
     }
     g.strokeStyle = sty.wind;
-    g.globalAlpha = a * (0.07 + 0.07 * e);
-    g.lineWidth = Math.min(8 * dpr, Math.max(2.5 * dpr, w.radius * 1.3 * ppm));
-    g.stroke();
-    // flowing ink: dashes drifting downstream, faster when strong
-    g.globalAlpha = a * (0.45 + 0.45 * e);
-    g.lineWidth = (0.75 + 0.55 * e) * dpr * nightK;
-    g.setLineDash(dashFlow);
-    g.lineDashOffset = -t * (5 + 9 * e) * dpr;
-    g.stroke();
-    g.setLineDash(NO_DASH);
-    g.lineDashOffset = 0;
-    // arrowheads riding the stream, fading in and out at its ends
-    const sp = 46, n = Math.max(1, Math.floor(L / sp));
-    const drift = t * (3 + 5 * e);
-    g.lineWidth = (0.8 + 0.4 * e) * dpr * nightK;
+    const wide = Math.min(10 * dpr, Math.max(4 * dpr, w.radius * 1.5 * ppm));
+    g.globalAlpha = a * (0.05 + 0.05 * e); g.lineWidth = wide; g.stroke();
+    g.globalAlpha = a * (0.06 + 0.06 * e); g.lineWidth = wide * 0.55; g.stroke();
+    // brush marks riding it downstream, fading in and out at its ends
+    const sp = 54, n = Math.max(1, Math.floor(L / sp));
+    const len = Math.min(L * 0.6, 34 + 8 * e), drift = t * (4 + 6 * e);
+    g.fillStyle = sty.wind;
     for (let k = 0; k < n; k++) {
-      const d = frac((k * sp + drift) / (n * sp)) * L;
-      const fade = Math.sin(Math.PI * (d / L));
+      const u = frac((k * sp + drift) / (n * sp));
+      const fade = Math.min(1, Math.sin(Math.PI * u) * 1.6);
       if (fade < 0.05) continue;
-      polyAt(P, d, _a);
-      toMap(_a.x, _a.z, px, pz, ppm, _m2);
-      toMap(_a.x + _a.dx, _a.z + _a.dz, px, pz, ppm, _m);
-      let ux = _m.x - _m2.x, uy = _m.y - _m2.y;
-      const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
-      g.globalAlpha = a * fade * (0.55 + 0.4 * e);
-      g.beginPath();
-      chevron(g, _m2.x, _m2.y, ux, uy, (2.2 + 1.2 * e) * dpr);
-      g.stroke();
+      const head = len + u * (L - len);
+      brushPoints(P, head - len, head, px, pz, ppm);
+      const bw = (1.05 + 0.6 * e) * dpr * nightK;
+      g.globalAlpha = a * fade * 0.2; brush(g, bw * 1.9);              // the water it carries
+      g.globalAlpha = a * fade * (0.5 + 0.35 * e); brush(g, bw);       // the pigment
     }
   }
   function drawThermal(g, w, a, e, px, pz, ppm, t) {
@@ -523,73 +521,60 @@ export function createPaperMap(root) {
     toMap(c.x, c.z, px, pz, ppm, _m2);
     // a roof's warm air is a lesser mark than a street's, park's or her plaza's
     const roof = w.kind === 'roof';
-    const R = Math.max((roof ? 2.8 : 3.6) * dpr, w.radius * ppm * (roof ? 0.8 : 1));
-    // a warm wash where the air rises
-    g.fillStyle = sty.lift;
-    if (!roof) {
-      g.globalAlpha = a * (0.07 + 0.08 * e);
-      g.beginPath(); g.arc(_m2.x, _m2.y, R, 0, TAU); g.fill();
-    }
-    // rings rising out of it: born small at the core, widening and fading
+    const R = Math.max((roof ? 3 : 4.6) * dpr, w.radius * ppm * (roof ? 0.8 : 1.15));
+    // a warm blot that swells and settles as the air rises through it
+    const swell = R * 1.4 * (1 + 0.05 * Math.sin(t * 0.9 + c.x * 0.05));
+    g.globalAlpha = a * (roof ? 0.5 : 0.75 + 0.25 * e);
+    g.drawImage(blotLift, _m2.x - swell, _m2.y - swell, swell * 2, swell * 2);
+    // thin rings rising out of it, open like a curl of the pen
     g.strokeStyle = sty.lift;
-    g.lineWidth = (0.65 + 0.4 * e) * dpr * nightK;
-    const rate = 0.22 + 0.18 * e;
-    if (roof) a *= 0.75;
-    for (let k = 0, nr = roof ? 2 : 3; k < nr; k++) {
+    g.lineWidth = (0.6 + 0.35 * e) * dpr * nightK;
+    const rate = 0.13 + 0.11 * e;
+    for (let k = 0, nr = roof ? 1 : 2; k < nr; k++) {
       const f = frac(t * rate + k / nr + (c.x * 0.013 + c.z * 0.007));
-      g.globalAlpha = a * (1 - f) * Math.min(1, f * 5) * (0.6 + 0.4 * e);
-      g.beginPath(); g.arc(_m2.x, _m2.y, R * (0.25 + 0.85 * f), 0, TAU); g.stroke();
+      const turn = t * 0.5 + k * 2.4 + c.z * 0.1;
+      g.globalAlpha = a * (1 - f) * Math.min(1, f * 4) * (roof ? 0.4 : 0.55 + 0.4 * e);
+      g.beginPath(); g.arc(_m2.x, _m2.y, R * (0.3 + 0.8 * f), turn, turn + 4.9); g.stroke();
     }
-    // the core
-    g.fillStyle = sty.lift;
-    g.globalAlpha = a * (0.55 + 0.4 * e);
-    g.beginPath(); g.arc(_m2.x, _m2.y, (0.8 + 0.5 * e) * dpr, 0, TAU); g.fill();
   }
   function drawCross(g, w, a, e, px, pz, ppm, t) {
     const c = w.center, D = w.dir, H = w.halfSize;
     if (!D || !H) return;
     const dl = Math.hypot(D.x, D.z) || 1, dx = D.x / dl, dz = D.z / dl;
     const half = Math.abs(H.x * dx) + Math.abs(H.z * dz); // m along the wind
-    const arrow = Math.max(12, 5 * dpr / ppm);            // m (min 5 css px)
-    const run = Math.max(0, half - arrow / 2);
-    g.strokeStyle = sty.wind;
-    g.lineWidth = (0.8 + 0.4 * e) * dpr * nightK;
+    const len = Math.max(20, 9 * dpr / ppm);              // m (min 9 css px)
+    const run = Math.max(0, half - len / 2);
+    g.fillStyle = sty.wind;
     for (let k = 0; k < 2; k++) {
-      const f = frac(t * (0.18 + 0.14 * e) + k / 2 + c.x * 0.011);
-      const along = (f * 2 - 1) * run;
-      const hx = c.x + dx * (along + arrow / 2), hz = c.z + dz * (along + arrow / 2);
-      toMap(c.x + dx * (along - arrow / 2), c.z + dz * (along - arrow / 2), px, pz, ppm, _m);
-      toMap(hx, hz, px, pz, ppm, _m2);
-      let ux = _m2.x - _m.x, uy = _m2.y - _m.y;
-      const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
-      g.globalAlpha = a * Math.sin(Math.PI * f) * (0.5 + 0.45 * e);
-      g.beginPath();
-      g.moveTo(_m.x, _m.y); g.lineTo(_m2.x, _m2.y);
-      chevron(g, _m2.x, _m2.y, ux, uy, (2.2 + 1.0 * e) * dpr);
-      g.stroke();
+      const f = frac(t * (0.12 + 0.1 * e) + k / 2 + c.x * 0.011);
+      const along = (f * 2 - 1) * run, side = (k - 0.5) * Math.max(5, 3.4 * dpr / ppm); // two strokes, abreast
+      const sx = c.x - dz * side, sz = c.z + dx * side;
+      toMap(sx + dx * (along - len / 2), sz + dz * (along - len / 2), px, pz, ppm, _m);
+      toMap(sx + dx * (along + len / 2), sz + dz * (along + len / 2), px, pz, ppm, _m2);
+      const ux = _m2.x - _m.x, uy = _m2.y - _m.y, l = Math.hypot(ux, uy) || 1;
+      for (let q = 0; q < BN; q++) {
+        const v = q / (BN - 1), bow = Math.sin(Math.PI * v) * l * 0.06;
+        bnx[q] = -uy / l; bny[q] = ux / l;
+        bx[q] = _m.x + ux * v + bnx[q] * bow; by[q] = _m.y + uy * v + bny[q] * bow;
+      }
+      const bw = (0.95 + 0.5 * e) * dpr * nightK, fade = Math.sin(Math.PI * f);
+      g.globalAlpha = a * fade * 0.18; brush(g, bw * 1.9);
+      g.globalAlpha = a * fade * (0.5 + 0.35 * e); brush(g, bw);
     }
   }
   function drawDowndraft(g, w, a, e, px, pz, ppm) {
     const c = w.center;
     toMap(c.x, c.z, px, pz, ppm, _m2);
     const R = Math.max(4 * dpr, w.radius * ppm);
+    // a cool blot, its edge pricked out in dots
+    g.globalAlpha = a * (0.6 + 0.3 * e);
+    g.drawImage(blotSink, _m2.x - R * 1.35, _m2.y - R * 1.35, R * 2.7, R * 2.7);
     g.strokeStyle = sty.sink;
     g.lineWidth = 0.6 * dpr * nightK;
     g.globalAlpha = a * (0.35 + 0.3 * e);
     g.setLineDash(dashSink);
     g.beginPath(); g.arc(_m2.x, _m2.y, R, 0, TAU); g.stroke();
     g.setLineDash(NO_DASH);
-    // a light hatch inside, at a fixed slant on the paper
-    g.globalAlpha = a * (0.25 + 0.25 * e);
-    g.beginPath();
-    for (let k = -2; k <= 2; k++) {
-      const o = (k / 2.6) * R, h = Math.sqrt(Math.max(0, R * R - o * o)) * 0.85;
-      // lines at 45 degrees: offset across (1, 1)/sqrt2, run along (1, -1)/sqrt2
-      const ox = _m2.x + o * Math.SQRT1_2, oy = _m2.y + o * Math.SQRT1_2;
-      g.moveTo(ox - h * Math.SQRT1_2, oy + h * Math.SQRT1_2);
-      g.lineTo(ox + h * Math.SQRT1_2, oy - h * Math.SQRT1_2);
-    }
-    g.stroke();
   }
   /** The air around the plane at (px, pz). Returns how many sources were inked. */
   function drawWinds(g, winds, px, pz, ppm, t) {
@@ -618,7 +603,9 @@ export function createPaperMap(root) {
     g.drawImage(shadowCv, 0, 0); // a soft lift off the scene
     g.fillStyle = sty.paper;
     g.fill(sheetPath);
-    g.drawImage(paperCv, 0, 0);  // grain and tone
+    g.globalCompositeOperation = 'multiply';
+    g.drawImage(paperCv, 0, 0);  // fibre and light
+    g.globalCompositeOperation = 'source-over';
 
     const ppm = sheet / span; // device px per metre now
     g.save();
@@ -652,8 +639,8 @@ export function createPaperMap(root) {
       }
     }
 
-    planeGlyph(g, wrapAngle(heading - smoothHeading));
     g.drawImage(creaseCv, 0, 0);
+    planeGlyph(g, wrapAngle(heading - smoothHeading)); // last: always the clearest mark on the sheet
   }
 
   // ---------------------------------------------------------------- bakes
@@ -703,9 +690,8 @@ export function createPaperMap(root) {
     canvas.style.width = canvas.style.height = `${css}px`;
     sheet = W - 2 * PAD * dpr;
     half = sheet / 2;
-    sheetPath = deckledPath(PAD * dpr, PAD * dpr, sheet, 4 * dpr, 23);
-    dashFlow = [3 * dpr, 6 * dpr]; dashSink = [1 * dpr, 2.2 * dpr];
-    bakeGrain();
+    sheetPath = deckledPath(PAD * dpr, PAD * dpr, sheet, 1.2 * dpr, 23);
+    dashSink = [1 * dpr, 2.2 * dpr];
     bakeShadow();
     bakePaper();
     bakeCrease();

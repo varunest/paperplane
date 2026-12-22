@@ -27,7 +27,8 @@ import { collideChunks, nearTag, roofAt, addColliders } from './chunks.js';
 import { RIVER, BRIDGE, deckHeight } from './districts.js';
 import { TILE_X, TILE_Z, Z0, PX, tileRect, blockOf } from './grid.js';
 import { createMaterials } from './materials.js';
-import { Geo, lin, shade } from './builder.js';
+import { Geo } from './builder.js';
+import { TileGeo, castLarge } from './tileGeo.js';
 import { buildBuildingSteps } from './buildings.js';
 import { buildPropsSteps, PoolGeo, tree } from './props.js';
 import { buildTileGroundSteps } from './ground.js';
@@ -69,7 +70,8 @@ function propsView(data) {
  */
 export function* tileBuildSteps(data, mats, lod = 0) {
   const F = new Geo({ facade: true });
-  const P = new Geo({ emit: true });
+  const R = data.rect ?? tileRect(data.I, data.J);
+  const P = new TileGeo(lod === 0 ? { x: (R.x0 + R.x1) / 2, z: (R.z0 + R.z1) / 2 } : null);
   const C = new Geo({ sway: true });
   const W = new Geo();
   const pools = new PoolGeo();
@@ -77,10 +79,8 @@ export function* tileBuildSteps(data, mats, lod = 0) {
     if (lod === 2 && b.obstacle) continue;
     const rec = lod === 0 ? b : { ...b, row: Math.max(b.row, lod === 1 ? 2 : 3), lod: Math.max(b.lod ?? 0, lod) };
     if (lod === 2) {
-      // far: facades only, one draw call; the roofs go into the facade builder
-      // with a below-the-base facade uv (no windows)
+      // far: facades only, one draw call (the roofs are in the facade builder)
       yield* buildBuildingSteps(rec, F, NULL_GEO, NULL_GEO);
-      farRoof(F, rec);
     } else yield* buildBuildingSteps(rec, F, P, C);
     yield;
   }
@@ -97,20 +97,28 @@ export function* tileBuildSteps(data, mats, lod = 0) {
       shape: 'seg', kind: 'solid', tag: 'chimney', x0: x, y0: y - 3.6, z0: z, x1: x, y1: y - 0.45, z1: z, r: 0.4,
     })));
   }
-  if (data.home && lod <= 1 && data.buildings.some((b) => b.landmark === 'apartment')) { buildApartmentDetails(P, C); yield; }
+  if (data.home && lod <= 1 && data.buildings.some((b) => b.landmark === 'apartment')) { buildApartmentDetails(P, C, F); yield; }
   const out = [];
   const add = (geo, mat, name, shadows) => {
-    if (geo.isEmpty()) return;
-    const m = new Mesh(geo.toGeometry(), mat);
+    if (geo.isEmpty?.()) return null;
+    const g = geo.toGeometry?.() ?? geo;
+    const m = mat === mats.facade && mats.facadeMesh ? mats.facadeMesh(g) : new Mesh(g, mat);
     m.name = `tile${data.I}_${data.J}-${name}`;
     m.castShadow = shadows;
     m.receiveShadow = lod < 2;
     m.matrixAutoUpdate = false;
     m.updateMatrix();
     out.push(m);
+    return m;
   };
   add(F, mats.facade, 'facades', lod < 2); yield;
-  add(P, mats.props, 'props', lod < 2); yield;
+  let solid = 0, cut = 0;
+  for (const { geometry, leaf } of yield* P.finish()) {
+    const m = leaf ? add(geometry, mats.foliage, `foliage${cut++ || ''}`, true) : add(geometry, mats.props, `props${solid++ || ''}`, true);
+    castLarge(m);
+    if (leaf) m.customDepthMaterial = mats.leafDepth;
+  }
+  yield;
   add(C, mats.cloth, 'cloth', true);
   add(W, mats.water, 'water', false);
   if (!pools.isEmpty()) {
@@ -130,17 +138,6 @@ export function buildTileMeshes(data, mats, lod = 0) {
     const r = it.next();
     if (r.done) return r.value;
   }
-}
-
-const ROOF_FAR = lin(0x766c66);
-const NO_WIN = [0.5, -0.5];
-function farRoof(F, b) {
-  const t = b.tiers[b.tiers.length - 1];
-  const bx = -b.az, bz = b.ax;
-  const cx = b.cx + b.ax * t.offA + bx * t.offB, cz = b.cz + b.az * t.offA + bz * t.offB;
-  const C = (u, v) => [cx + b.ax * u * t.halfA + bx * v * t.halfB, t.y1, cz + b.az * u * t.halfA + bz * v * t.halfB];
-  F.color(shade(ROOF_FAR, 1, 0.08, () => ((b.seed % 97) / 97)));
-  F.quad(C(-1, -1), C(1, -1), C(1, 1), C(-1, 1), [0, 1, 0], NO_WIN, NO_WIN, NO_WIN, NO_WIN);
 }
 
 /** Distance from (x, z) to a rect (0 inside). */

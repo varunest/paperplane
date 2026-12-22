@@ -80,10 +80,10 @@ describe('the park pond (M3)', async () => {
     const tile = generateTile(I, J);
     for (const lod of [0, 1]) {
       let water = 0;
-      const sink = { color() { return sink; }, emit() { return sink; }, quad() {}, tri() {}, box() {}, cyl() {}, blob() {}, obox() {}, abox() {} };
+      const sink = { color() { return sink; }, emit() { return sink; }, surf() { return sink; }, v() {}, quad() {}, tri() {}, box() {}, cyl() {}, blob() {}, obox() {}, abox() {} };
       const near = (a) => Math.hypot(a[0] - POND.x, a[2] - POND.z) <= POND.radius + 0.01;
       const W = { ...sink, tri(a, b, c) { if (near(a) && near(b) && near(c)) water++; }, quad(a, b, c, d) { if (near(a) && near(c)) water += 2; } };
-      buildTileGround(tile, sink, W, { add() {} }, lod);
+      buildTileGround(tile, sink, W, { add() {}, spill() {} }, lod);
       expect(water).toBeGreaterThan(0);
     }
   });

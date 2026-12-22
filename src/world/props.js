@@ -9,13 +9,16 @@ import { lin, shade, mixRGB } from './builder.js';
 import { districtIdAt, RIVER, BRIDGE, PLAZA } from './districts.js';
 import { at, riverAlong, riverFrame } from './chunks.js';
 import { HER, plazaLayout } from './landmarks.js';
+import { SURF, AXIS } from './surf.js';
+import { projectToPath } from '../core/path.js';
 import { buildStreetProp } from './streetProps.js';
 
 /** Build cost of a street prop, in the step counter's units (about 0.1 ms). */
 const STREET_PROP_COST = { bike: 3, cafeSet: 3, planter: 3, busStop: 1.5, tramStop: 1.5, hydrant: 1.2, bench: 1.5, puddle: 0.2, manhole: 0.3 };
 import { buildTree, hedge, plant, BLOOMS } from './flora.js';
 import { blockLayout } from './tiles.js';
-import { blockOf } from './grid.js';
+import { blockOf, gridCell, zStreetX, xStreetZ, PX, PZ } from './grid.js';
+import { ROAD, SETT } from './ground.js';
 
 const IRON = lin(0x2f2c2c);
 const LEAF = [0x6f9450, 0x82a457, 0x9cb862, 0x638a48, 0x8fae5a, 0xa8c46c].map(lin);
@@ -32,17 +35,34 @@ export function bridgeDeck(s) {
 
 // ------------------------------------------------------------------ pools
 export class PoolGeo {
-  constructor() { this.pos = []; this.uv = []; }
-  /** k: pool brightness (1 = a street lamp). */
-  add(x, y, z, r, k = 1) {
+  constructor() { this.pos = []; this.uv = []; this.spot = []; }
+  /**
+   * Light on the ground round (x, z): r = how far it reaches, k = strength
+   * (1 = a street lamp), h = height of the lamp above it (0: no single source,
+   * a soft glow, as under string lights).
+   */
+  add(x, y, z, r, k = 1, h = 0) {
     const c = [[-1, -1], [-1, 1], [1, 1], [-1, -1], [1, 1], [1, -1]]; // counter-clockwise from above
-    for (const [u, v] of c) { this.pos.push(x + u * r, y, z + v * r); this.uv.push(u, v, k); }
+    for (const [u, v] of c) { this.pos.push(x + u * r, y, z + v * r); this.uv.push(u, v, k); this.spot.push(h, r); }
+  }
+  /**
+   * Light spilling from a shop window onto the sidewalk: (x, z) the middle of the
+   * window's foot, (nx, nz) the way it faces, hw its half width, d how far it reaches.
+   */
+  spill(x, y, z, nx, nz, hw, d, k = 1) {
+    const w = hw + d * 0.45; // it fans out
+    const c = [[-1, 0], [1, 0], [1, 1], [-1, 0], [1, 1], [-1, 1]];
+    for (const [u, v] of c) {
+      this.pos.push(x - nz * u * w + nx * v * d, y, z + nx * u * w + nz * v * d);
+      this.uv.push(u, v, k); this.spot.push(-1, hw / w);
+    }
   }
   isEmpty() { return this.pos.length === 0; }
   toGeometry() {
     const g = new BufferGeometry();
     g.setAttribute('position', new Float32BufferAttribute(this.pos, 3));
     g.setAttribute('aPool', new Float32BufferAttribute(this.uv, 3));
+    g.setAttribute('aSpot', new Float32BufferAttribute(this.spot, 2)); // (lamp height or 0 / -1, reach)
     g.computeBoundingSphere();
     return g;
   }
@@ -302,9 +322,9 @@ function planter(P, p, seed) {
   const glow = p.plaza ? 1 : 0;
   const e = (col, k) => (glow ? P.emit(shade(mixRGB(col, WARM_BOUNCE, 0.5), k), 1) : P.emit(null));
   const bx = -p.az, bz = p.ax;
-  P.color(lin(0xb8ab98)); e(lin(0xb8ab98), 0.012);
+  P.surf(SURF.STONE); P.color(lin(0xb8ab98)); e(lin(0xb8ab98), 0.012);
   P.box(p.x, p.z, p.ax, p.az, p.w / 2 + 0.04, 0.49, 0, 0.1, null);             // plinth
-  P.color(TERRACOTTA); e(TERRACOTTA, 0.016);
+  P.surf(SURF.CLAY); P.color(TERRACOTTA); e(TERRACOTTA, 0.016);
   P.box(p.x, p.z, p.ax, p.az, p.w / 2, 0.45, 0.1, 0.5, null);                  // trough
   // panel grooves down its long sides
   P.color(shade(TERRACOTTA, 0.85));
@@ -313,17 +333,19 @@ function planter(P, p, seed) {
   }
   P.color(shade(TERRACOTTA, 1.18)); e(TERRACOTTA, 0.03);
   P.box(p.x, p.z, p.ax, p.az, p.w / 2 + 0.03, 0.48, 0.5, 0.56, null);         // lip
-  P.color(lin(0x3a2c22)); P.emit(null);
+  P.surf(0); P.color(lin(0x3a2c22)); P.emit(null);
   P.box(p.x, p.z, p.ax, p.az, p.w / 2 - 0.08, 0.37, 0.55, 0.58, null);         // soil
-  const n = Math.max(2, Math.round(p.w * 1.3));
+  const n = Math.max(2, Math.round(p.w * 2));
   for (let k = 0; k < n; k++) {
     const o = (k / (n - 1) - 0.5) * (p.w - 0.5);
-    const side = (k % 2 ? 0.12 : -0.12);
+    const side = (k % 2 ? 0.14 : -0.14), s = k % 2 ? 1 : -1;
     const leafCol = PLANTER_LEAF[k % PLANTER_LEAF.length];
-    e(leafCol, 0.02);
+    if (glow) P.emit(shade(mixRGB(leafCol, WARM_BOUNCE, 0.26), 0.055), 1); // mostly their own green
+    else P.emit(null);
     plant(P, p.x + p.ax * o + bx * side, 0.58, p.z + p.az * o + bz * side, {
-      r: 0.34, h: k % 4 === 2 ? 0.55 : 0.42, greens: PLANTER_LEAF, blooms: k % 4 === 2 ? null : BLOOMS, flowers: 6,
+      r: 0.38, h: k % 4 === 2 ? 0.62 : 0.46, greens: PLANTER_LEAF, blooms: k % 4 === 2 ? null : BLOOMS, flowers: 6,
       seed: seed * 13 + k, sway: 0.05, shape: k % 4 === 2 ? 'spiky' : 'mound',
+      leaf: ['geranium', 'lavender', null, 'shrub'][k % 4], trail: [bx * s, bz * s], lip: 0.35, // over the lip on its own side
     });
   }
   P.emit(null);
@@ -352,8 +374,8 @@ export const FOUNTAIN_GEO = { water: 0.43, lipIn: 0.12, rimOut: 0.35, baseOut: 0
 function fountain(P, W, f) {
   const G = FOUNTAIN_GEO;
   const y = f.y ?? 0;
-  const stone = lin(0xcdbba0);
-  P.color(stone);
+  const stone = lin(0xc2b9a8);
+  P.surf(SURF.STONE); P.color(stone);
   P.cyl(f.x, y, f.z, f.r + G.baseOut, f.r + G.baseOut, G.rimY0, G.seg, false);
   P.color(shade(stone, 1.08));
   // the rim is an open ring (outer lip, inner lip, flat top): a capped cylinder
@@ -387,6 +409,7 @@ function fountain(P, W, f) {
   P.color(shade(stone, 1.05));
   P.cyl(f.x, y + 2.6, f.z, 0.42, 0.18, 0.12, 12);
   P.clump(f.x, y + 2.86, f.z, 0.12, 0.17, 0.12, 0, 0.12, 9, null, null); // the finial: a carved pine cone
+  P.surf(0);
   // water: the basin and the upper bowl
   W.color([1, 1, 1]);
   W.cyl(f.x, y + G.water - 0.01, f.z, f.r + 0.2, f.r + 0.2, 0.01, G.seg, true);
@@ -484,9 +507,22 @@ function river(chunk, P, W, pools) {
       P.color(lin(0xfff0d0)).emit(shade(BULB_WARM, 1.0), 1);
       P.blob(p.x, y + 4.4, p.z, 0.22, 0.28, 0.22, 0, 0, 3);
       P.emit(null);
-      pools.add(p.x - side * p.rx * 1.5, y + 0.05, p.z - side * p.rz * 1.5, 4.5);
+      pools.add(p.x - side * p.rx * 1.5, y + 0.05, p.z - side * p.rz * 1.5, 4.5, 0.8, 4.4);
     }
   }
+}
+
+// puddles are a patch of the road they lie on: tell them which
+const LIES_ON_ROAD = new Set(['puddle']);
+function onRoad(p) {
+  const c = gridCell(p.x, p.z);
+  const isX = c.kind === 'xstreet';
+  // the district of the street segment (its middle), as the ground draws it
+  const mid = isX
+    ? { x: (Math.floor(p.x / PX) + 0.5) * PX, z: xStreetZ(c.j) }
+    : { x: zStreetX(c.i), z: xStreetZ(0) - (Math.floor((xStreetZ(0) - p.z) / PZ) + 0.5) * PZ };
+  const setts = districtIdAt(Math.max(0, projectToPath(mid).s)) === 'oldtown';
+  return { ...p, opts: { setts, axis: isX ? AXIS.X : AXIS.Z, color: setts ? SETT : ROAD } };
 }
 
 // ------------------------------------------------------------------ chunk
@@ -534,7 +570,7 @@ export function* buildPropsSteps(chunk, P, C, W, pools) {
   }
   for (const l of list(chunk.strings)) {
     if (l.collide) continue;
-    for (const t of [0.25, 0.5, 0.75]) pools.add(l.x0 + (l.x1 - l.x0) * t, 0.06, l.z0 + (l.z1 - l.z0) * t, 3.6, 0.25);
+    for (const t of [0.25, 0.5, 0.75]) pools.add(l.x0 + (l.x1 - l.x0) * t, 0.15, l.z0 + (l.z1 - l.z0) * t, 5.5, 0.22);
   }
   const planters = list(chunk.planters);
   for (let i = 0; i < planters.length; i++) {
@@ -543,12 +579,13 @@ export function* buildPropsSteps(chunk, P, C, W, pools) {
   }
   for (const f of list(chunk.fountains)) { fountain(P, W, f); yield; }
   for (const p of list(chunk.poles)) {
-    P.color(IRON);
+    P.surf(SURF.METAL).color(IRON);
     P.cyl(p.x, 0, p.z, 0.16, 0.14, 0.12, 8);
     P.cyl(p.x, 0.12, p.z, 0.1, 0.07, p.h - 0.12, 8, false);
     P.cyl(p.x, p.h * 0.6, p.z, 0.095, 0.095, 0.05, 8, false);
     P.cyl(p.x, p.h - 0.08, p.z, 0.09, 0.09, 0.06, 8, false);
     P.blob(p.x, p.h + 0.05, p.z, 0.1, 0.12, 0.1, 0, 0, 1);
+    P.surf(0);
   }
   yield;
   // street props from the layout ({kind, x, y, z, rotY, variant}); unknown kinds and bad entries are skipped
@@ -556,7 +593,7 @@ export function* buildPropsSteps(chunk, P, C, W, pools) {
   work = 0;
   for (let i = 0; i < sp.length; i++) {
     if (sp[i] && typeof sp[i] === 'object') {
-      buildStreetProp(sp[i].kind, sp[i], P, C, pools);
+      buildStreetProp(sp[i].kind, LIES_ON_ROAD.has(sp[i].kind) ? onRoad(sp[i]) : sp[i], P, C, pools);
       work += STREET_PROP_COST[sp[i].kind] ?? 1;
     }
     if (work >= STEP) { work = 0; yield; }

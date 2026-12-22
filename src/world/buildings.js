@@ -19,17 +19,23 @@ import { breezeAt } from '../core/breeze.js';
 import { lin, shade, mixRGB } from './builder.js';
 import * as Districts from './districts.js';
 import { APT, WIN_Y0 } from './landmarks.js';
-import { boxPlants, plant, pottedPlant, leaf, buildTree } from './flora.js';
+import { SURF } from './surf.js';
+import { boxPlants, plant, pottedPlant, trail, buildTree, LEAF_GREENS } from './flora.js';
 
 const STYLE = Districts.STYLE ?? { PUNCHED: 0, SHUTTERED: 1, GLASS: 2, SHOP: 3 };
 
 const WHITE = lin(0xf2ebe0);
 const IRON = lin(0x4a4440);
 const DARK_IRON = lin(0x2f2b2a);
-const ROOF = [lin(0x6f6660), lin(0x7d7068), lin(0x5f5a5c), lin(0x8a7a6c)];
-const TANK = lin(0x8a6448);
+// roofs: black felt, weathered grey felt, gravel, silver-painted felt, pale membrane
+const ROOF = [0x4a4746, 0x5c5855, 0x77706a, 0x6a6560, 0x8d8a85, 0x9c958a].map(lin);
+const TANK = lin(0x7a6656); // cedar gone silver-brown
 const METAL = lin(0x9aa0a6);
-const BRICK = [lin(0x9a4f3c), lin(0xa8604a), lin(0x8a4636)];
+// brick as it is fired: reds, plum and brown, iron-spot, tan and buff (and some painted, see wallColour)
+const BRICK = [0x7b564c, 0x6f4c43, 0x866656, 0x655049, 0x78584b, 0x978069, 0xa3927d, 0x876659, 0x71604f].map(lin);
+const STONE = [0xb8aa94, 0xc4b8a4, 0xa89a88, 0xb3aca0, 0x9d8672].map(lin);
+const ALL_BUT_FRONT = ['+x', '-x', '+y', '-y', '+z']; // a box on a wall: only its face (the outward side is -z)
+const BACK = ['+z'];
 const WOOD = lin(0x8a6244);
 const DOOR = [lin(0x3f5a4e), lin(0x5a3a32), lin(0x2f3e5a), lin(0x6a4a32), lin(0x7a2e2e)];
 const GREEN = [lin(0x5d7f45), lin(0x6f8f4a), lin(0x88a656), lin(0x4e6e3e)];
@@ -42,6 +48,14 @@ const FLAG = [[0xc8574a, 0xf3ead8], [0x3f6b8a, 0xf2d46b], [0x2f6b5e, 0xf3ead8], 
 const BULB = lin(0xffc27a);
 
 const BAY_TARGET = { [STYLE.PUNCHED]: 2.9, [STYLE.SHUTTERED]: 2.7, [STYLE.GLASS]: 1.9, [STYLE.SHOP]: 3.0 };
+
+// letter-like strokes in a unit square: [x0, y0, x1, y1] (consonants only: they never spell anything)
+const GLYPHS = [
+  [[0.36, 0, 0.6, 0.84], [0, 0.84, 1, 1]],
+  [[0, 0, 0.2, 1], [0.2, 0, 0.85, 0.16]],
+  [[0, 0, 0.2, 1], [0.72, 0, 0.92, 1], [0.2, 0.42, 0.72, 0.57]],
+  [[0, 0, 0.2, 1], [0.2, 0.84, 0.85, 1], [0.2, 0.42, 0.7, 0.57]],
+];
 
 export const MATERIALS = ['stucco', 'brick', 'stone', 'glass'];
 export const ROOF_KINDS = ['garden', 'tanks', 'chimneys', 'skylights', 'solar', 'plain'];
@@ -101,6 +115,60 @@ export function tankSpot(b, t) {
   return { u: t.halfA * 0.4, v: -(b.side || 1) * t.halfB * 0.3, r: 1.55, h: 5.2 };
 }
 
+/**
+ * The wall's own colour. The layout's district colour paints render; brick and
+ * stone keep the colours they come in, leaning a little toward the district's.
+ */
+function wallColour(b, material) {
+  const c = lin(b.color);
+  if (b.landmark === 'apartment' || material === 'stucco' || material === 'glass') return c;
+  const h = (((b.seed ?? 1) * 2654435761) >>> 0) / 4294967296;
+  if (material === 'stone') return mixRGB(STONE[Math.floor(h * STONE.length)], c, 0.2);
+  // one brick house in eight has been painted over, in its district colour
+  return h > 0.875 ? shade(c, 0.85) : mixRGB(BRICK[Math.floor((h / 0.875) * BRICK.length)], c, 0.08);
+}
+
+// Facade style words for surfaces that are not a wall with windows (shaders/facade.js).
+const ROOF_STYLE = 4;
+
+/** Draw with the facade material in another style, then put the wall's own settings back. */
+function withStyle(F, w, fn) {
+  const keepW = F.w, keepF = F.f, keepC = F.c;
+  F.w = w;
+  fn();
+  F.w = keepW; F.f = keepF; F.c = keepC;
+}
+
+/** A flat roof (felt, gravel or membrane, by seed). Its uv is metres from its middle. */
+export function roofSlab(F, b, t, y, seed, rgb = null) {
+  const bx = -b.az, bz = b.ax;
+  const cx = b.cx + b.ax * t.offA + bx * t.offB, cz = b.cz + b.az * t.offA + bz * t.offB;
+  withStyle(F, [Math.abs(Math.round(seed)) % 997, 0, 0, ROOF_STYLE], () => {
+    F.f = [0, 0, t.halfA, t.halfB];
+    F.color(rgb ?? ROOF[Math.abs(Math.round(seed)) % ROOF.length]);
+    const C = (u, v) => [cx + b.ax * u * t.halfA + bx * v * t.halfB, y, cz + b.az * u * t.halfA + bz * v * t.halfB];
+    const uv = (u, v) => [u * t.halfA, v * t.halfB];
+    F.quad(C(-1, -1), C(1, -1), C(1, 1), C(-1, 1), [0, 1, 0], uv(-1, -1), uv(1, -1), uv(1, 1), uv(-1, 1));
+  });
+}
+
+/** A windowless piece of wall in the building's own material (u in metres, below the base in v). */
+function blank(F, p0, p1, y0, y1, out) {
+  F.f = [0, 0, 1, 1];
+  const L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+  F.quad([p0[0], y0, p0[1]], [p1[0], y0, p1[1]], [p1[0], y1, p1[1]], [p0[0], y1, p0[1]], out, [0, -0.5], [L, -0.5], [L, -0.5], [0, -0.5]);
+}
+
+/** Four walls of a small masonry box (chimney stacks, stair heads, corner piers). */
+function blankBox(F, x, z, ax, az, ha, hb, y0, y1) {
+  const bx = -az, bz = ax;
+  const c = (u, v) => [x + ax * u * ha + bx * v * hb, z + az * u * ha + bz * v * hb];
+  blank(F, c(1, -1), c(1, 1), y0, y1, [ax, 0, az]);
+  blank(F, c(-1, 1), c(-1, -1), y0, y1, [-ax, 0, -az]);
+  blank(F, c(1, 1), c(-1, 1), y0, y1, [bx, 0, bz]);
+  blank(F, c(-1, -1), c(1, -1), y0, y1, [-bx, 0, -bz]);
+}
+
 /** One wall with facade uv. p0/p1: [x,z] ends; u runs 0..bays from p0 to p1. */
 function wall(F, p0, p1, y0, y1, out, base, fh, bay, hole) {
   const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
@@ -128,16 +196,34 @@ function wall(F, p0, p1, y0, y1, out, base, fh, bay, hole) {
   rect(hole.u1, U, hy0, hy1);
 }
 
-/** Four boxes around a footprint (cornices, bands, plinths, copings). */
-function ring(P, cx, cz, ax, az, ha, hb, y0, y1, out) {
+/**
+ * A moulding run round a footprint, mitred at the corners. prof: [out, y] points
+ * from the bottom up (out = metres in front of the wall; negative = behind it).
+ * Eight triangles a step: a full cornice costs less than two rings of boxes.
+ */
+function moulding(P, cx, cz, ax, az, ha, hb, prof) {
   const bx = -az, bz = ax;
-  for (const s of [-1, 1]) {
-    // faces ±a (length across = 2hb)
-    P.box(cx + ax * s * (ha + out / 2 - 0.15), cz + az * s * (ha + out / 2 - 0.15), ax, az, out / 2 + 0.15, hb + out, y0, y1, null);
-    // faces ±b
-    P.box(cx + bx * s * (hb + out / 2 - 0.15), cz + bz * s * (hb + out / 2 - 0.15), ax, az, ha + out, out / 2 + 0.15, y0, y1, null);
+  const at = (o, y, u, v) => [cx + ax * u * (ha + o) + bx * v * (hb + o), y, cz + az * u * (ha + o) + bz * v * (hb + o)];
+  for (let i = 0; i < prof.length - 1; i++) {
+    const [o0, y0] = prof[i], [o1, y1] = prof[i + 1];
+    const dy = y1 - y0, up = o0 - o1;
+    for (const [u0, v0, u1, v1, nx, nz] of [[1, -1, 1, 1, ax, az], [-1, 1, -1, -1, -ax, -az], [1, 1, -1, 1, bx, bz], [-1, -1, 1, -1, -bx, -bz]]) {
+      P.quad(at(o0, y0, u0, v0), at(o0, y0, u1, v1), at(o1, y1, u1, v1), at(o1, y1, u0, v0), [nx * dy, up, nz * dy]);
+    }
   }
 }
+const PARAPET = 0.28; // m, thickness
+/** Profiles, y measured from the top of the wall (or from the course's foot). */
+const lift = (prof, y) => prof.map(([o, h]) => [o, y + h]);
+const COPING = [[0.03, -0.02], [0.13, 0], [0.13, 0.08], [-PARAPET - 0.05, 0.13], [-PARAPET - 0.05, 0]];
+// pressed metal over brick: architrave, frieze, bed mould, corona, cyma
+const CORNICE_METAL = [[0, -1.16], [0.09, -1.12], [0.09, -0.98], [0.04, -0.95], [0.04, -0.6], [0.12, -0.52], [0.3, -0.46], [0.3, -0.3], [0.36, -0.22], [0.4, -0.08], [0.4, -0.02], [0.05, 0]];
+// cut stone: heavier and plainer
+const CORNICE_STONE = [[0, -0.95], [0.08, -0.92], [0.08, -0.72], [0.16, -0.62], [0.32, -0.56], [0.32, -0.36], [0.38, -0.26], [0.38, -0.18], [0.04, -0.06]];
+// run in plaster: a cove and a fillet
+const CORNICE_PLASTER = [[0, -0.62], [0.06, -0.6], [0.06, -0.52], [0.1, -0.42], [0.22, -0.32], [0.3, -0.3], [0.3, -0.2], [0.34, -0.16], [0.34, -0.1], [0.03, -0.02]];
+const STRING = [[0, 0], [0.05, 0.02], [0.11, 0.1], [0.11, 0.15], [0, 0.2]];
+const FASCIA = [[0, -0.06], [0.1, -0.04], [0.1, 0.16], [0.18, 0.2], [0.18, 0.26], [0, 0.31]];
 
 /**
  * A face of a tier: n = outward normal, e = along the face (the facade u
@@ -171,9 +257,10 @@ export function* buildBuildingSteps(b, F, P, C) {
   const bx = -b.az, bz = b.ax;
   const base = b.base ?? 0;
   const fh = b.floorH;
-  const wallRGB = shade(lin(b.color), 1, 0.06, r);
-  const trimRGB = mixRGB(wallRGB, WHITE, 0.55);
-  const darkRGB = shade(wallRGB, 0.72);
+  const wallRGB = shade(wallColour(b, spec.material), 1, 0.06, r);
+  const glassy = b.style === STYLE.GLASS || spec.material === 'glass';
+  // trim: limestone or painted wood, a little of the wall in it; towers get dark metal edges
+  const trimRGB = glassy ? lin(0x5c5f64) : mixRGB(shade(wallRGB, 1.1), shade(WHITE, 0.72), spec.material === 'brick' ? 0.62 : 0.5);
   const bayT = b.landmark === 'apartment' ? APT.bay : (BAY_TARGET[b.style] ?? 2.8) * (0.9 + r() * 0.25);
   const detailed = spec.lod === 0;
   const medium = spec.lod <= 1;
@@ -209,65 +296,68 @@ export function* buildBuildingSteps(b, F, P, C) {
     }
 
     // roof (inside a parapet on the top tier, a terrace on setbacks)
-    const roofRGB = ROOF[Math.floor(r() * ROOF.length)];
-    const roofY = last ? wallTop - 0.45 : wallTop;
-    P.color(roofRGB);
-    const c00 = C2(-1, -1), c10 = C2(1, -1), c11 = C2(1, 1), c01 = C2(-1, 1);
-    P.quad([c00[0], roofY, c00[1]], [c10[0], roofY, c10[1]], [c11[0], roofY, c11[1]], [c01[0], roofY, c01[1]], [0, 1, 0]);
-    if (last) {
-      // inner parapet faces
-      P.color(darkRGB);
-      const corners = [c00, c10, c11, c01];
+    const roofPick = Math.floor(r() * 997);
+    const roofY = last && medium ? wallTop - 0.45 : wallTop; // far massing has no parapet
+    roofSlab(F, b, t, roofY, roofPick);
+    if (last && medium) {
+      // the parapet's inner faces, in the wall's own material
+      F.color(shade(wallRGB, 0.8));
+      const ia = (t.halfA - PARAPET) / t.halfA, ib = (t.halfB - PARAPET) / t.halfB;
+      const corners = [C2(-ia, -ib), C2(ia, -ib), C2(ia, ib), C2(-ia, ib)];
       for (let k = 0; k < 4; k++) {
         const a = corners[k], c = corners[(k + 1) % 4];
-        P.quad([a[0], roofY, a[1]], [c[0], roofY, c[1]], [c[0], wallTop, c[1]], [a[0], wallTop, a[1]], [cx - (a[0] + c[0]) / 2, 0, cz - (a[1] + c[1]) / 2]);
+        blank(F, a, c, roofY, wallTop + 0.02, [cx - (a[0] + c[0]) / 2, 0, cz - (a[1] + c[1]) / 2]);
       }
     }
     // coping / cornice
-    P.color(trimRGB);
-    ring(P, cx, cz, b.ax, b.az, t.halfA, t.halfB, wallTop, wallTop + 0.14, 0.12);
+    const run = (prof, y, rgb) => { P.color(rgb); moulding(P, cx, cz, b.ax, b.az, t.halfA, t.halfB, lift(prof, y)); };
+    run(COPING, wallTop, last ? shade(trimRGB, 0.92) : trimRGB);
     if (medium && b.style !== STYLE.GLASS && last && !b.bridge && b.floors > 1) {
-      P.color(shade(trimRGB, 0.95));
-      ring(P, cx, cz, b.ax, b.az, t.halfA, t.halfB, wallTop - 1.0, wallTop - 0.7, 0.32);
-      ring(P, cx, cz, b.ax, b.az, t.halfA, t.halfB, wallTop - 0.7, wallTop - 0.55, 0.18);
-      if (detailed) {
-        // dentils under the cornice: a row of small blocks on the street faces
-        P.color(shade(trimRGB, 0.88));
+      const metal = spec.material === 'brick';
+      // pressed-metal cornices are painted: stone-coloured, or a dark green, brown or oxblood
+      const cq = ((b.seed ?? 1) * 37 % 101) / 101;
+      const corniceRGB = metal && cq < 0.55 ? [lin(0x4c5a50), lin(0x54443a), lin(0x5e3a32), lin(0x3e4448)][Math.floor(cq / 0.55 * 4)] : trimRGB;
+      run(metal ? CORNICE_METAL : spec.material === 'stone' ? CORNICE_STONE : CORNICE_PLASTER, wallTop, corniceRGB);
+      if (detailed && spec.material !== 'stucco') {
+        // brackets under the corona (metal), or dentils (stone), on the street faces
+        P.color(shade(corniceRGB, 0.94));
         for (const name of spec.streetFaces) {
           const fc = faceOf(b, t, cx, cz, name);
-          const n = Math.floor((2 * fc.half) / 0.45);
+          const n = Math.max(2, Math.round((2 * fc.half) / (metal ? 0.95 : 0.42)));
           for (let k = 0; k < n; k++) {
             const o = -fc.half + (k + 0.5) * (2 * fc.half / n);
-            P.box(fc.fx + fc.ex * o + fc.nx * 0.12, fc.fz + fc.ez * o + fc.nz * 0.12, fc.ex, fc.ez, 0.09, 0.12, wallTop - 1.18, wallTop - 1.0, ['-y']);
+            if (metal) {
+              P.box(fc.fx + fc.ex * o + fc.nx * 0.14, fc.fz + fc.ez * o + fc.nz * 0.14, fc.ex, fc.ez, 0.06, 0.14, wallTop - 0.62, wallTop - 0.44, BACK);
+              P.box(fc.fx + fc.ex * o + fc.nx * 0.09, fc.fz + fc.ez * o + fc.nz * 0.09, fc.ex, fc.ez, 0.05, 0.09, wallTop - 0.9, wallTop - 0.62, BACK);
+            } else P.box(fc.fx + fc.ex * o + fc.nx * 0.12, fc.fz + fc.ez * o + fc.nz * 0.12, fc.ex, fc.ez, 0.1, 0.12, wallTop - 0.72, wallTop - 0.57, BACK);
           }
         }
       }
     }
     if (ti === 0 && medium && !b.bridge) {
-      // plinth
-      P.color(shade(wallRGB, 0.62));
-      ring(P, cx, cz, b.ax, b.az, t.halfA, t.halfB, 0, Math.min(0.7, wallTop), 0.07);
+      // plinth: dark stone with a weathered top
+      const ph = Math.min(0.7, wallTop);
+      if (!glassy) run([[0.07, 0], [0.07, ph - 0.07], [0, ph]], 0, mixRGB(shade(wallRGB, 0.5), lin(0x6e6860), 0.5));
       if ((b.style === STYLE.SHOP || spec.shopfront) && b.floors > 1) {
-        P.color(trimRGB);
-        ring(P, cx, cz, b.ax, b.az, t.halfA, t.halfB, base + fh - 0.05, base + fh + 0.25, 0.14);
+        // the shopfront's fascia: painted timber in one house, stone in the next
+        run(FASCIA, base + fh, (b.seed ?? 1) % 3 ? trimRGB : shade(SIGN[(b.seed ?? 1) % SIGN.length], 0.9));
       } else if (detailed && b.floors > 2 && b.style !== STYLE.GLASS && spec.material !== 'brick') {
-        // a string course over the ground floor
-        P.color(shade(trimRGB, 0.97));
-        ring(P, cx, cz, b.ax, b.az, t.halfA, t.halfB, base + fh - 0.02, base + fh + 0.14, 0.08);
+        run(STRING, base + fh - 0.02, shade(trimRGB, 0.97)); // a string course over the ground floor
       }
     }
-    // corner pilasters (a bevelled trim)
-    if (detailed && (b.style === STYLE.PUNCHED || b.style === STYLE.SHUTTERED) && !b.landmark) {
-      P.color(shade(trimRGB, spec.material === 'brick' ? 0.8 : 0.92));
+    // corner piers in the wall's own material
+    if (detailed && (b.style === STYLE.PUNCHED || b.style === STYLE.SHUTTERED) && !b.landmark && !glassy) {
+      F.color(spec.material === 'brick' ? shade(wallRGB, 0.94) : mixRGB(wallRGB, trimRGB, 0.5));
+      const top = wallTop - (last ? 0.6 : 0.02);
       for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
         const p = C2(u, v);
-        P.box(p[0] - (b.ax * u + bx * v) * 0.12, p[1] - (b.az * u + bz * v) * 0.12, b.ax, b.az, 0.3, 0.3, y0, wallTop - (last ? 0.9 : 0), null);
+        blankBox(F, p[0] - (b.ax * u + bx * v) * 0.24, p[1] - (b.az * u + bz * v) * 0.24, b.ax, b.az, 0.3, 0.3, y0, top);
       }
     }
     if (ti === 0 && b.style === STYLE.GLASS && medium) {
       // a recessed dark lobby band
       P.color(shade(wallRGB, 0.45));
-      ring(P, cx, cz, b.ax, b.az, t.halfA, t.halfB, 0, 0.25, 0.05);
+      moulding(P, cx, cz, b.ax, b.az, t.halfA, t.halfB, [[0.05, 0], [0.05, 0.25], [0, 0.27]]);
     }
 
     if (ti === 0 && detailed && (spec.streetFaces.length || b.landmark === 'apartment')) {
@@ -282,7 +372,7 @@ export function* buildBuildingSteps(b, F, P, C) {
     if (ti === 0 && medium && !b.bridge && b.landmark !== 'kiosk') acUnits(b, t, cx, cz, P, r);
     if (last && medium && !b.bridge && b.landmark !== 'kiosk') {
       yield;
-      roofProps(b, t, cx, cz, roofY, wallTop, spec, P, C, r);
+      roofProps(b, t, cx, cz, roofY, wallTop, spec, F, P, C, r, wallRGB, trimRGB);
     }
   }
 
@@ -337,16 +427,24 @@ function* streetFace(b, t, fc, primary, spec, F, P, C, r, wallRGB, trimRGB, bayT
       // a lobby: a lit glass door bay with a slim canopy
       const o = at(Math.floor(nb / 2));
       P.color(lin(0x2a2c30));
-      boxAt(o, 0.9, bay * 0.45, 0.9, base + fh * 0.95, base + fh * 0.95 + 0.12);
-      P.color(lin(0xfff0d6)).emit(shade(lin(0xffd6a0), 0.9), 1);
-      boxAt(o, 0.03, bay * 0.3, 0.03, base + 0.05, base + fh * 0.8);
+      boxAt(o, 0.9, bay * 0.75, 0.9, base + fh * 0.92, base + fh * 0.92 + 0.1);
+      // downlights in its soffit, warm glass doors in dark frames
+      P.color(lin(0xfff0d6)).emit(shade(lin(0xffd2a0), 0.8), 1);
+      for (const s of [-1, 0, 1]) boxAt(o + s * bay * 0.45, 1.0, 0.09, 0.09, base + fh * 0.92 - 0.012, base + fh * 0.92 + 0.01);
+      P.color(lin(0x8a7a64)).emit(shade(lin(0xffc890), 0.12), 1);
+      boxAt(o, 0.03, bay * 0.62, 0.03, base + 0.05, base + fh * 0.86, BACK);
       P.emit(null);
+      P.color(lin(0x24262a));
+      for (const s of [-1, 0, 1]) boxAt(o + s * bay * 0.6, 0.05, 0.04, 0.05, base, base + fh * 0.88, BACK);
+      for (const y of [0.0, 2.25, fh * 0.86]) boxAt(o, 0.05, bay * 0.62, 0.05, base + y, base + y + 0.07, BACK);
+      P.color(lin(0x9a9c9e));
+      for (const s of [-0.06, 0.06]) boxAt(o + s, 0.12, 0.012, 0.02, base + 0.8, base + 1.5, BACK);
     }
   }
 
   // ---- windows: sills, flower boxes, AC units
   if (!glass) {
-    const sillRGB = mixRGB(trimRGB, WHITE, 0.25);
+    const sillRGB = shade(trimRGB, 1.05);
     for (let k = 1; k < floorsHere; k++) {
       const ySill = base + (k + WIN_Y0) * fh;
       if (ySill + 0.5 > t.y1) break;
@@ -356,7 +454,7 @@ function* streetFace(b, t, fc, primary, spec, F, P, C, r, wallRGB, trimRGB, bayT
         if (feBay(i)) continue;
         const o = at(i);
         P.color(sillRGB);
-        boxAt(o, 0.07, winW / 2 + 0.08, 0.09, ySill - 0.07, ySill);
+        boxAt(o, 0.07, winW / 2 + 0.09, 0.09, ySill - 0.09, ySill, BACK);
         if (apt) continue;
         if (r() < spec.flowerBoxes) {
           const boxRGB = mixRGB(POT, trimRGB, r() * 0.5);
@@ -409,14 +507,16 @@ function shopfront(b, fc, primary, P, C, r, len, base, fh, trimRGB) {
   if (!aw && primary && r() < 0.7) aw = { color: AWNING[Math.floor(r() * AWNING.length)], stripes: r() < 0.6 };
   const y = base + fh * 0.86;
   if (aw) {
-    const col = lin(aw.color);
+    // canvas: the layout's colour, faded by a few summers
+    const raw = lin(aw.color), grey = raw[0] * 0.3 + raw[1] * 0.55 + raw[2] * 0.15;
+    const col = shade(mixRGB(raw, [grey, grey, grey], 0.4), 0.72);
     const drop = 0.55, depth = 1.7;
     const n = Math.max(2, Math.round((len * 0.9) / 0.55));
     const w = (len * 0.9) / n;
     P.s = [0, r() * 6.28];
     for (let k = 0; k < n; k++) {
       const o = -len * 0.45 + (k + 0.5) * w;
-      P.color(aw.stripes && k % 2 ? lin(0xf3ead8) : col);
+      P.color(aw.stripes && k % 2 ? lin(0xcfc5b0) : col);
       const [x, z] = pos(o, depth / 2);
       const c = [x, y - drop / 2, z];
       const L = Math.hypot(depth, drop);
@@ -424,7 +524,8 @@ function shopfront(b, fc, primary, P, C, r, len, base, fh, trimRGB) {
       // the valance flutters in the breeze, scalloped
       P.swayK = 0.16;
       const [vx, vz] = pos(o, depth);
-      P.box(vx, vz, ex, ez, w / 2, 0.03, y - drop - (k % 2 ? 0.22 : 0.3), y - drop, null);
+      P.box(vx, vz, ex, ez, w / 2, 0.03, y - drop - 0.2, y - drop, null);
+      for (const [q, h] of [[-0.3, 0.05], [0.3, 0.05], [0, 0.075]]) P.box(vx + ex * q * w, vz + ez * q * w, ex, ez, w * (q ? 0.14 : 0.17), 0.012, y - drop - 0.2 - h, y - drop - 0.2, ['+y']); // a scalloped edge
       P.swayK = 0;
     }
     if (b.landmark === 'cafe') {
@@ -451,12 +552,16 @@ function shopfront(b, fc, primary, P, C, r, len, base, fh, trimRGB) {
   { const [x, z] = pos(so, 0.07); P.box(x, z, ex, ez, signW / 2, 0.06, sy, sy + 0.55, null); }
   P.color(shade(lin(0xd8b46a), 1.05));
   { const [x, z] = pos(so, 0.07); P.box(x, z, ex, ez, signW / 2 + 0.04, 0.075, sy - 0.03, sy, null); P.box(x, z, ex, ez, signW / 2 + 0.04, 0.075, sy + 0.55, sy + 0.58, null); }
-  P.color(lin(0xf6ecd4)).emit(shade(lin(0xffd29a), 0.7), 1);
-  let o = so - signW / 2 + 0.25;
-  while (o < so + signW / 2 - 0.25) {
-    const lw = 0.06 + r() * 0.12;
-    if (r() < 0.85) { const [x, z] = pos(o + lw / 2, 0.14); P.box(x, z, ex, ez, lw / 2, 0.015, sy + 0.14 + r() * 0.05, sy + 0.38 + r() * 0.05, null); }
-    o += lw + 0.06 + (r() < 0.15 ? 0.14 : 0);
+  // gilt lettering, cut from strokes (never a real word), washed by a lamp at dusk
+  P.color(lin(0xcfb67c)).emit(shade(lin(0xffd29a), 0.22), 1);
+  let o = so - signW / 2 + 0.3;
+  while (o < so + signW / 2 - 0.42) {
+    if (r() < 0.12) { o += 0.16; continue; }
+    for (const [x0, y0, x1, y1] of GLYPHS[Math.floor(r() * GLYPHS.length)]) {
+      const [x, z] = pos(2 * so - o - (x0 + x1) * 0.095, 0.135); // seen from the street, e runs right to left
+      P.box(x, z, ex, ez, Math.abs(x1 - x0) * 0.095, 0.008, sy + 0.14 + y0 * 0.27, sy + 0.14 + y1 * 0.27, ALL_BUT_FRONT);
+    }
+    o += 0.25;
   }
   P.emit(null);
   // a door at one end of the shop window, a step and two potted shrubs
@@ -496,17 +601,29 @@ function doorway(fc, nb, at, bay, base, fh, spec, P, r, trimRGB, wallRGB) {
   const y0 = Math.max(0, base);
   // surround and pediment
   P.color(shade(trimRGB, 1.02));
-  { const [x, z] = pos(o, 0.08); P.box(x, z, ex, ez, dw + 0.16, 0.1, y0, y0 + dh + 0.18, null); }
-  if (spec.material !== 'glass') {
-    { const [x, z] = pos(o, 0.14); P.box(x, z, ex, ez, dw + 0.3, 0.16, y0 + dh + 0.18, y0 + dh + 0.32, null); }
+  for (const s of [-1, 1]) {
+    const pil = (w, d, a, c) => { const [x, z] = pos(o + s * (dw + 0.11), d / 2); P.box(x, z, ex, ez, w, d / 2, a, c, BACK); };
+    pil(0.11, 0.26, y0, y0 + dh); pil(0.135, 0.3, y0, y0 + 0.24); pil(0.135, 0.3, y0 + dh - 0.12, y0 + dh);
+  }
+  for (const [w, d, a, c] of [[dw + 0.24, 0.27, 0, 0.2], [dw + 0.29, 0.34, 0.2, 0.26], [dw + 0.36, 0.42, 0.26, 0.33]]) {
+    const [x, z] = pos(o, d / 2); P.box(x, z, ex, ez, w, d / 2, y0 + dh + a, y0 + dh + c, BACK);
   }
   // the door, a lit transom above it
-  P.color(DOOR[Math.floor(r() * DOOR.length)]);
-  { const [x, z] = pos(o, 0.14); P.box(x, z, ex, ez, dw, 0.05, y0, y0 + dh - 0.45, null); }
-  P.color(shade(DOOR[0], 0.6));
-  { const [x, z] = pos(o, 0.2); P.box(x, z, ex, ez, 0.015, 0.01, y0 + 0.1, y0 + dh - 0.55, null); }
-  P.color(lin(0xfff0d0)).emit(shade(BULB, 0.75), 1);
-  { const [x, z] = pos(o, 0.14); P.box(x, z, ex, ez, dw - 0.05, 0.04, y0 + dh - 0.38, y0 + dh - 0.05, null); }
+  const doorRGB = shade(DOOR[Math.floor(r() * DOOR.length)], 0.75);
+  P.color(shade(doorRGB, 0.45)); // the shadowed rebate the leaves stand in
+  { const [x, z] = pos(o, 0.14); P.box(x, z, ex, ez, dw, 0.045, y0, y0 + dh - 0.02, BACK); }
+  // two leaves, each with a glazed upper light over fielded panels
+  const dt = y0 + dh - 0.45;
+  for (const s of [-1, 1]) {
+    const on = (c, w, a, c1, d, col) => { P.color(col); const [x, z] = pos(o + s * dw * 0.5 + c, d); P.box(x, z, ex, ez, w, 0.012, a, c1, BACK); };
+    on(0, dw * 0.5 - 0.012, y0 + 0.02, dt - 0.02, 0.192, doorRGB);
+    on(0, dw * 0.5 - 0.1, y0 + 0.14, y0 + 0.6, 0.2, shade(doorRGB, 1.25));
+    on(0, dw * 0.5 - 0.1, y0 + 0.7, y0 + 0.86, 0.2, shade(doorRGB, 1.25));
+    on(0, dw * 0.5 - 0.1, y0 + 0.97, dt - 0.13, 0.2, lin(0x1c2024));
+    on(-s * (dw * 0.5 - 0.05), 0.014, y0 + 0.92, y0 + 1.08, 0.215, lin(0xa8884e)); // brass pull
+  }
+  P.color(lin(0xfff0d0)).emit(shade(BULB, 0.38), 1);
+  { const [x, z] = pos(o, 0.14); P.box(x, z, ex, ez, dw - 0.05, 0.055, y0 + dh - 0.38, y0 + dh - 0.05, null); }
   // a little wall lamp
   { const [x, z] = pos(o + dw + 0.45, 0.2); P.box(x, z, ex, ez, 0.08, 0.1, y0 + 1.9, y0 + 2.15, null); }
   P.emit(null);
@@ -587,21 +704,12 @@ function* balconies(b, t, fc, nb, bay, at, floorsHere, feBay, P, C, r, trimRGB) 
         });
       }
       if (r() < 0.2) {
-        // ivy trailing over the rail: small clumps spilling down the front
+        // ivy trailing over the rail, stems of uneven length
         const io = o + (r() - 0.5) * w * 0.6;
+        const own = mulberry32((b.seed + k * 7 + i) >>> 0);
         for (let q = 0; q < 5; q++) {
-          const oo = io + (r() - 0.5) * 0.35;
-          const vx = fx + ex * oo + nx * (depth + 0.06), vz = fz + ez * oo + nz * (depth + 0.06);
-          const g = shade(GREEN[q % 2 ? 3 : 0], 0.9 + r() * 0.3);
-          P.color(g);
-          P.clump(vx, y + 0.95 - q * 0.2, vz, 0.1, 0.11, 0.1, 0, 0.3, b.seed + k * 7 + i + q, null, null);
-          // ivy leaves hanging off the clump
-          for (let m = 0; m < 3; m++) {
-            const a = m * 2.1 + q;
-            P.color(shade(g, 0.9 + m * 0.1));
-            leaf(P, [vx + ex * Math.cos(a) * 0.06, y + 0.95 - q * 0.2, vz + ez * Math.cos(a) * 0.06],
-              [nx * 0.5 + ex * Math.cos(a) * 0.5, -0.7, nz * 0.5 + ez * Math.cos(a) * 0.5], [nx, 0.2, nz], 0.13, 0.06, 0.03);
-          }
+          const oo = io + (r() - 0.5) * 0.2 + (q / 4 - 0.5) * 0.45;
+          trail(P, fx + ex * oo + nx * (depth + 0.05), y + 1.0, fz + ez * oo + nz * (depth + 0.05), nx, nz, 0.45 + 0.55 * own(), shade(LEAF_GREENS[q % 4], 1.1 + r() * 0.4), own);
         }
       }
       // laundry: a towel over the rail, or a little line across the balcony
@@ -650,7 +758,14 @@ function* fireEscape(fc, o0, w, floors, base, fh, top, P) {
     if (k % 3 === 0) yield;
     // landing: a grate with a rail
     const [lx, lz] = at(om, depth / 2);
-    P.box(lx, lz, ex, ez, w / 2, depth / 2, y - 0.06, y, null);
+    // flat bars with daylight between them, on an angle-iron frame
+    const nb = 9;
+    for (let q = 0; q < nb; q++) {
+      const [gx, gz] = at(om, (q + 0.5) * depth / nb);
+      P.box(gx, gz, ex, ez, w / 2, depth / nb * 0.27, y - 0.025, y, ['+x', '-x', '+z', '-z']);
+    }
+    { const [gx, gz] = at(om, depth); P.box(gx, gz, ex, ez, w / 2, 0.02, y - 0.07, y, null); }
+    for (const s of [0, 1]) { const [gx, gz] = at(o0 + s * w, depth / 2); P.box(gx, gz, ex, ez, 0.02, depth / 2, y - 0.07, y, null); }
     const [rx, rz] = at(om, depth);
     P.box(rx, rz, ex, ez, w / 2, 0.02, y + 0.92, y + 0.97, null);
     P.box(rx, rz, ex, ez, w / 2, 0.015, y + 0.45, y + 0.48, null);
@@ -734,7 +849,7 @@ function roofSpots(t, rr, taken) {
   };
 }
 
-function roofProps(b, t, cx, cz, roofY, wallTop, spec, P, C, r) {
+function roofProps(b, t, cx, cz, roofY, wallTop, spec, F, P, C, r, wallRGB, trimRGB) {
   const bx = -b.az, bz = b.ax;
   const R = b.roof ?? { tank: false, antenna: false, ac: 0, solar: false, garden: false, seed: b.seed };
   const rr = mulberry32((R.seed ?? b.seed) + 1);
@@ -768,10 +883,11 @@ function roofProps(b, t, cx, cz, roofY, wallTop, spec, P, C, r) {
     const u = -t.halfA + 1.8, v = -side * (t.halfB - 1.7);
     taken.push([u, v, 1.45, 1.35]);
     const [x, z] = pt(u, v);
-    P.color(shade(lin(b.color), 0.85));
-    P.box(x, z, b.ax, b.az, 1.3, 1.2, roofY, roofY + 2.3, null);
-    P.color(ROOF[0]);
-    P.box(x, z, b.ax, b.az, 1.45, 1.35, roofY + 2.3, roofY + 2.45, null);
+    F.color(shade(wallRGB, 0.92));
+    blankBox(F, x, z, b.ax, b.az, 1.3, 1.2, roofY, roofY + 2.32);
+    P.color(shade(METAL, 0.6)); // a lead edge round its felt top
+    P.box(x, z, b.ax, b.az, 1.4, 1.3, roofY + 2.28, roofY + 2.42);
+    roofSlab(F, { ax: b.ax, az: b.az, cx: x, cz: z }, { halfA: 1.36, halfB: 1.26, offA: 0, offB: 0 }, roofY + 2.425, (R.seed ?? 1) + 3, ROOF[1]);
     if (near) {
       // its door, with a lamp over it
       const [dx, dz] = pt(u + 1.31, v);
@@ -786,9 +902,19 @@ function roofProps(b, t, cx, cz, roofY, wallTop, spec, P, C, r) {
     if (!s) break;
     const [x, z] = pt(s[0], s[1]);
     P.color(shade(METAL, 1 + rr() * 0.15));
-    P.box(x, z, b.ax, b.az, 0.6, 0.5, roofY, roofY + 0.9, null);
-    P.color(shade(METAL, 0.4));
-    P.cyl(x, roofY + 0.9, z, 0.35, 0.35, 0.04, 8);
+    P.box(x, z, b.ax, b.az, 0.6, 0.5, roofY + 0.14, roofY + 0.95);
+    P.color(shade(METAL, 0.22));
+    P.cyl(x, roofY + 0.95, z, 0.38, 0.38, 0.03, near ? 14 : 8); // the fan's well
+    if (near) {
+      P.box(x, z, b.ax, b.az, 0.56, 0.46, roofY + 0.24, roofY + 0.26, null);
+      P.color(shade(METAL, 0.62));
+      // louvres on the long sides, timber sleepers, a guard over the fan
+      for (const s of [-1, 1]) for (let q = 0; q < 4; q++) P.box(x + bx * s * 0.5, z + bz * s * 0.5, b.ax, b.az, 0.5, 0.006, roofY + 0.3 + q * 0.15, roofY + 0.36 + q * 0.15, null);
+      P.color(shade(WOOD, 0.45));
+      for (const s of [-1, 1]) P.box(x + b.ax * s * 0.4, z + b.az * s * 0.4, b.ax, b.az, 0.06, 0.55, roofY, roofY + 0.14);
+      P.color(shade(METAL, 0.8));
+      for (const s of [-1, 0, 1]) P.box(x, z + 0, s ? b.ax : bx, s ? b.az : bz, 0.38, 0.012, roofY + 0.985 + s * 0.004, roofY + 1.0 + s * 0.004, null);
+    }
   }
   if ((R.solar || kind === 'solar') && t.halfA > 4 && t.halfB > 4) {
     P.color(lin(0x24304a));
@@ -815,15 +941,20 @@ function roofProps(b, t, cx, cz, roofY, wallTop, spec, P, C, r) {
       if (!s) break;
       const [x, z] = pt(s[0], s[1]);
       const h = 1.4 + rr() * 1.4;
-      P.color(shade(brick, 0.9 + rr() * 0.2));
-      P.box(x, z, b.ax, b.az, 0.42, 0.32, roofY, roofY + h, null);
-      P.color(shade(lin(0xcabba8), 0.9));
-      P.box(x, z, b.ax, b.az, 0.5, 0.4, roofY + h, roofY + h + 0.12, null);
-      P.color(lin(0x8a5a40));
+      const tone = 0.66 + rr() * 0.2;
+      withStyle(F, [(R.seed ?? 1) % 997, 0.5, 0.5, 0.1], () => { // always brick, whatever the house is
+        F.color(shade(brick, tone));
+        blankBox(F, x, z, b.ax, b.az, 0.42, 0.32, roofY, roofY + h - 0.2);
+        F.color(shade(brick, tone * 0.85));                    // corbelled courses under the cap
+        blankBox(F, x, z, b.ax, b.az, 0.46, 0.36, roofY + h - 0.2, roofY + h);
+      });
+      P.color(shade(lin(0x9a9186), 0.8));
+      moulding(P, x, z, b.ax, b.az, 0.42, 0.32, [[0, roofY + h - 0.21], [0.045, roofY + h - 0.2], [0.09, roofY + h], [0.09, roofY + h + 0.07], [-0.3, roofY + h + 0.13]]);
+      P.color(lin(0x9a6248));
       const pots = rr() < 0.5 ? 1 : 2;
       for (let q = 0; q < pots; q++) {
         const o = pots === 1 ? 0 : (q - 0.5) * 0.4;
-        P.cyl(x + b.ax * o, roofY + h + 0.12, z + b.az * o, 0.11, 0.09, 0.38, 6, false);
+        P.cyl(x + b.ax * o, roofY + h + 0.09, z + b.az * o, 0.12, 0.09, 0.4, 8, false);
       }
       P.anchor('chimneys', [x, roofY + h + 0.55, z, 0.6 + rr() * 0.4]);
     }
@@ -858,15 +989,38 @@ function roofProps(b, t, cx, cz, roofY, wallTop, spec, P, C, r) {
 }
 
 function waterTank(P, x, z, roofY) {
-  P.color(shade(IRON, 1.2));
-  for (const [a, c] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) P.box(x + a * 1.0, z + c * 1.0, 1, 0, 0.08, 0.08, roofY, roofY + 1.7, null);
-  P.box(x, z, 1, 0, 1.2, 1.2, roofY + 1.6, roofY + 1.75, null);
-  P.color(TANK);
-  P.cyl(x, roofY + 1.75, z, 1.45, 1.38, 2.6, 10, false);
-  P.color(shade(TANK, 0.7));
-  for (const hy of [0.4, 1.3, 2.2]) P.cyl(x, roofY + 1.75 + hy, z, 1.49, 1.49, 0.08, 10, false);
-  P.color(shade(TANK, 0.6));
-  P.cyl(x, roofY + 4.35, z, 1.55, 0.05, 0.85, 10, false);
+  // a braced steel stand
+  P.color(shade(IRON, 0.8)).surf(SURF.METAL);
+  const L = 1.0, y1 = roofY + 1.62;
+  const legs = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  for (let k = 0; k < 4; k++) {
+    const [a, c] = legs[k], [a2, c2] = legs[(k + 1) % 4];
+    P.box(x + a * L, z + c * L, 1, 0, 0.07, 0.07, roofY, y1);
+    P.beam([x + a * L, roofY + 0.25, z + c * L], [x + a2 * L, y1 - 0.1, z + c2 * L], 0.02);
+    P.beam([x + a * L, y1 - 0.1, z + c * L], [x + a2 * L, roofY + 0.25, z + c2 * L], 0.02);
+  }
+  for (const o of [-0.95, 0, 0.95]) P.box(x + o, z, 1, 0, 0.07, 1.25, y1, y1 + 0.13, null);
+  P.surf(0);
+  // cedar staves, each its own weathering, drawn in by steel hoops; a leaky lower edge
+  const n = 20, base = roofY + 1.75, H = 2.6;
+  for (let i = 0; i < n; i++) {
+    const a0 = (i / n) * Math.PI * 2, a1 = ((i + 1) / n) * Math.PI * 2, am = (a0 + a1) / 2;
+    const h = Math.sin(i * 91.7 + x * 3.1) * 43758.5; const q = h - Math.floor(h);
+    const top = shade(TANK, 0.8 + 0.35 * q), wet = shade(TANK, 0.5 + 0.25 * q);
+    const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1), out = [Math.cos(am), 0, Math.sin(am)];
+    for (const [r0, r1, h0, h1, col] of [[1.45, 1.435, 0, 0.55, wet], [1.435, 1.38, 0.55, H, top]]) {
+      P.color(col);
+      P.quad([x + c0 * r0, base + h0, z + s0 * r0], [x + c1 * r0, base + h0, z + s1 * r0], [x + c1 * r1, base + h1, z + s1 * r1], [x + c0 * r1, base + h1, z + s0 * r1], out);
+    }
+  }
+  P.color(shade(IRON, 0.7));
+  for (const hy of [0.15, 0.5, 0.95, 1.5, 2.15]) P.cyl(x, base + hy, z, 1.475 - hy * 0.027, 1.475 - hy * 0.027, 0.035, 12, false);
+  // a shingled cone with a hatch cap, and the riser pipe
+  P.color(shade(TANK, 0.42));
+  P.cyl(x, base + H - 0.06, z, 1.58, 0.1, 0.95, 16, false, true);
+  P.color(shade(IRON, 0.9));
+  P.cyl(x, base + H + 0.86, z, 0.14, 0.1, 0.1, 8);
+  P.cyl(x, roofY, z, 0.09, 0.09, 1.7, 6, false);
 }
 
 function roofGarden(b, t, roofY, pt, spot, near, P, rr, R) {

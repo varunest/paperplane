@@ -73,7 +73,7 @@ describe('createWorld (contract)', () => {
     for (let s = 0; s <= 3400; s += 80) world.update(s, paletteAt(1), 0.05);
     for (let k = 0; k < 20; k++) world.update(3400, paletteAt(1), 0.05);
     const kids = scene.getObjectByName('world').children.length;
-    expect(kids).toBeLessThan(140);
+    expect(kids).toBeLessThan(220); // (near tiles are up to nine meshes: split so the camera can cull them)
     expect(world.getWindSources().some((w) => w.type === 'thermal')).toBe(true);
     expect(names(scene).has('tile0_-1-facades')).toBe(false);
     // back to the start (fly again): the apartment is rebuilt right away
@@ -117,8 +117,8 @@ describe('tiles: level of detail, slicing, disposal', () => {
     // the near tile around the plane has cloth/props, a far one only facades
     const n0 = near[0];
     expect(meshes.some((x) => x.name === `tile${n0.I}_${n0.J}-props`)).toBe(true);
-    // world draw calls stay bounded
-    expect(meshes.length).toBeLessThan(130);
+    // world draw calls stay bounded (all of them, before culling: about half are drawn)
+    expect(meshes.length).toBeLessThan(165);
   });
 
   it('swaps detail as the plane moves, without leaving a gap', () => {
