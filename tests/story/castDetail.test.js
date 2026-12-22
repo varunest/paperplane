@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
+import { readFileSync } from 'node:fs';
+import { parseCast } from '../../src/story/cast/assets.js';
+import { createModelDog, letterCues } from '../../src/story/cast/dog.js';
 import {
   makeSoftMaterial, createThrower, createHer, createCleaner, createBird, createDog, createDuck,
   createHerSteps, createBirdSteps, createDogSteps, headR, headZ, strand,
@@ -109,5 +112,56 @@ describe('time-sliced builds', () => {
   it('the animals yield between their parts', () => {
     expect(count(createBirdSteps(m, owner())).n).toBeGreaterThan(3);
     expect(count(createDogSteps(m, owner())).n).toBeGreaterThan(0);
+  });
+});
+
+describe('the modelled dog', () => {
+  const load = () => {
+    const b = readFileSync(new URL('../../public/cast/dog.glb', import.meta.url));
+    return parseCast('dog', b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+  };
+  const make = async () => createModelDog(await load(), { soft: makeSoftMaterial() });
+
+  it('is within budget: finite, few draws, fur layers included', async () => {
+    const d = await make();
+    let draws = 0, tris = 0;
+    d.root.traverse((o) => {
+      if (!o.isSkinnedMesh) return;
+      draws++;
+      tris += (o.geometry.index.count / 3) * (o.geometry.isInstancedBufferGeometry ? o.geometry.instanceCount : 1);
+      for (const v of o.geometry.attributes.position.array) if (!Number.isFinite(v)) throw new Error('not finite');
+    });
+    expect(draws).toBeLessThanOrEqual(8);
+    expect(tris).toBeLessThan(160000);
+    d.dispose();
+  });
+
+  it('acts without a jump: no bone but a lid, an ear or the tag ever snaps', async () => {
+    const d = await make(), last = {}, quick = /^(lid|ear|tag|tail|toes|paw|foot)/;
+    for (let i = 0; i < 900; i++) {
+      const t = i / 60;
+      d.update(t, 1 / 60, letterCues(t, 2));
+      for (const [n, b] of Object.entries(d.bones)) {
+        for (const v of b.quaternion.toArray()) expect(Number.isFinite(v)).toBe(true);
+        if (last[n]) expect(last[n].angleTo(b.quaternion) * 60, `${n} at ${t.toFixed(2)} s`).toBeLessThan(quick.test(n) ? 26 : 5);
+        last[n] = b.quaternion.clone();
+      }
+    }
+  });
+
+  it('wakes for the letter, looks up before the end card, and goes back to sleep', async () => {
+    const d = await make(), head = new THREE.Vector3();
+    const y = (from, to) => { for (let t = from; t < to; t += 1 / 30) d.update(t, 1 / 30, letterCues(t, 2)); d.root.updateMatrixWorld(true); return d.bones.head.getWorldPosition(head).y; };
+    const asleep = y(0, 2), up = y(2, 3.8), again = y(3.8, 9);
+    expect(up).toBeGreaterThan(asleep + 0.1);
+    expect(again).toBeCloseTo(asleep, 1);
+    expect(letterCues(9, 2).lidR).toBe(0);
+  });
+
+  it('the shared asset survives one dog going', async () => {
+    const asset = await load(), a = createModelDog(asset, { soft: makeSoftMaterial() });
+    a.dispose();
+    const b = createModelDog(asset, { soft: makeSoftMaterial() });
+    b.root.traverse((o) => { if (o.isSkinnedMesh) expect(o.geometry.attributes.position.count).toBeGreaterThan(100); });
   });
 });
