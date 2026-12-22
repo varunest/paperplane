@@ -7,6 +7,9 @@
 //   '{"name":"z","t":2,"pos":[x,y,z],"look":[x,y,z],"p":0.5}'  a free world camera over the title
 //        (p: palette progress 0..1; the world streams around `focus` ?? look)
 //   '{"name":"w","launch":2.5}'                           the launch cinematic, 2.5 s in
+//   '{"name":"v","start":250,"vignette":"dog","t":2.5}'     a crash ending, t seconds in (add "side":10 to come
+//        down that many metres to the right of the street, e.g. at a wall for windowCleaner)
+//   "crop":[x,y,w,h] (0..1 of the frame) keeps a part of the picture
 //   "quality":0|1|2 renders at that quality tier
 //   --dpr=2 a retina screen; --jobs=3 pages at a time; CHROMIUM=/path/to/chrome to use another browser
 //   add "seq":4,"every":0.25 for several stills over time (name-0, name-1, ...)
@@ -83,7 +86,21 @@ async function shoot(job) {
     await page.mouse.click(W / 2, H / 2);
     await page.waitForTimeout(50);
     await page.waitForFunction(() => { window.__step(1000 / 30); return ['launch', 'flight'].includes(window.__game.state.name); }, null, { polling: 30 });
-    await run(job.launch ?? job.t ?? 2);
+    await run(job.launch ?? (job.vignette ? 1.5 : job.t ?? 2));
+    if (job.vignette) {
+      await page.evaluate(({ id, side, height }) => {
+        const g = window.__game, { story, world } = g.modules, play = story.playVignette;
+        story.playVignette = (o) => play({ ...o, id });
+        const position = g.flight.position.clone(), v = g.flight.velocity;
+        const l = Math.hypot(v.x, v.z) || 1;
+        position.x -= (v.z / l) * side; position.z += (v.x / l) * side;
+        if (!height) position.y = world.groundHeight?.(position.x, position.z) ?? 0;
+        g.events.emit('run:end', { position, surface: height ? 'balcony' : 'street' });
+      }, { id: job.vignette, side: job.side ?? 0, height: job.vignette === 'windowCleaner' });
+      // the scene plans and builds over some frames; then its own clock runs
+      await page.evaluate(async () => { for (let i = 0; i < 4000 && window.__game.modules.story.vignette?.building !== false; i++) { window.__step(1000 / 30); await new Promise((r) => setTimeout(r, 0)); } });
+      await run(job.t ?? 2);
+    }
     await page.waitForTimeout(1800); // the title's CSS fade
   } else await run(job.t ?? 1);
 
@@ -113,7 +130,14 @@ async function shoot(job) {
       }
       renderer.info.reset();
       window.__render(1 / 30);
-      const png = document.getElementById('game').toDataURL('image/jpeg', 0.92);
+      let canvas = document.getElementById('game');
+      if (job.crop) {
+        const [x, y, w, h] = job.crop, c = document.createElement('canvas');
+        c.width = Math.round(canvas.width * w); c.height = Math.round(canvas.height * h);
+        c.getContext('2d').drawImage(canvas, -x * canvas.width, -y * canvas.height);
+        canvas = c;
+      }
+      const png = canvas.toDataURL('image/jpeg', 0.92);
       const r = renderer.info.render;
       window.__restore?.();
       return { png, info: { calls: r.calls, tris: r.triangles, s: Math.round(g.flight?.s ?? 0), alive: g.flight?.alive, state: g.state.name } };

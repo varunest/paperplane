@@ -1,0 +1,58 @@
+// The modelled cast (public/cast): skinned figures sculpted offline (dev/cast) and loaded
+// once, early. <name>.glb holds geometry, skeleton and morphs (meshopt-compressed, no
+// images); the textures are separate webp files, so the figure can be read without a DOM.
+//   preloadCast(name)  start loading; resolves to the asset, or null if it can't be had
+//   castAsset(name)    the asset if it is here, else null (callers then draw the older,
+//                      procedural figure: nothing in the story ever waits for a download)
+// An asset is {scene, textures: {key: Texture}} and is shared: clone the scene with
+// SkeletonUtils and never dispose its geometry or textures.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+
+/** Texture files of each figure: key -> [file, is it a colour?]. */
+export const CAST = {
+  thrower: {},
+  cleaner: {},
+  dog: {},
+  pigeon: {},
+  robin: {},
+};
+
+const ready = new Map(), pending = new Map();
+let loader = null;
+const base = () => `${import.meta.env?.BASE_URL ?? '/'}cast/`;
+
+function loadTexture([file, colour]) {
+  return new THREE.TextureLoader().loadAsync(base() + file).then((t) => {
+    t.flipY = false; // glTF's uv origin
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.anisotropy = 8;
+    return t;
+  });
+}
+
+/** Read a figure from the bytes of its .glb (the tests read it from disk). */
+export async function parseCast(name, buffer, textures = {}) {
+  loader ??= new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  const gltf = await loader.parseAsync(buffer, '');
+  const asset = { scene: gltf.scene, textures };
+  ready.set(name, asset);
+  return asset;
+}
+
+export function preloadCast(name) {
+  if (!pending.has(name)) {
+    const files = Object.entries(CAST[name] ?? {});
+    pending.set(name, Promise.all([
+      fetch(`${base()}${name}.glb`).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); }),
+      ...files.map(([, f]) => loadTexture(f)),
+    ])
+      .then(([buf, ...tex]) => parseCast(name, buf, Object.fromEntries(files.map(([k], i) => [k, tex[i]]))))
+      .catch((e) => { console.warn(`[story] ${name} did not load, drawing the simpler figure:`, e); return null; }));
+  }
+  return pending.get(name);
+}
+
+export const castAsset = (name) => ready.get(name) ?? null;
