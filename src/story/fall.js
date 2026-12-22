@@ -40,12 +40,13 @@ export function createFall(world, hit) {
     last = simulate(world, hit, grip, false);
     let at = home;
     try { at = world?.surfaceAt?.(last.rest) ?? home; } catch { /* keep */ }
-    if (at === home && Math.abs(last.rest.y - hit.position.y) < 0.8) break;
+    if (at === home && Math.abs(last.rest.y - hit.position.y) < 0.8) return last;
   }
-  return last;
+  // no staying up there: over the edge it goes, down like a leaf
+  return simulate(world, hit, 1, false, last.rest.y < hit.position.y - 1.5);
 }
 
-function simulate(world, { position, velocity, quaternion, normal, cling = false }, grip, wall) {
+function simulate(world, { position, velocity, quaternion, normal, cling = false }, grip, wall, leaf = wall) {
   const p = position.clone(), v = velocity.clone();
   const e = new THREE.Euler(0, 0, 0, 'YXZ');
   if (quaternion) e.setFromQuaternion(quaternion);
@@ -53,22 +54,36 @@ function simulate(world, { position, velocity, quaternion, normal, cling = false
   const ang = { x: e.x, y: e.y, z: e.z }, rate = { x: 0, y: 0, z: 0 }, aim = { x: 0, y: e.y, z: 0 };
   const probe = new THREE.Vector3(), n = new THREE.Vector3(), v0 = v.clone(), v1 = new THREE.Vector3();
   const collide = (r) => (typeof world?.collide === 'function' ? world.collide(probe, r) : null);
-  const groundAt = () => { const g = Number(world?.groundHeight?.(p.x, p.z)); return Number.isFinite(g) ? g : 0; };
+  const groundAt = () => {
+    if (typeof world?.floorAt === 'function') return world.floorAt(p, 0.15 - FLOOR_R);
+    const g = Number(world?.groundHeight?.(p.x, p.z));
+    return Number.isFinite(g) ? g : 0;
+  };
 
   // which way it leans and turns: the side it was already banked to
   const lean = Math.sign(ang.z || 0) || (Math.sin(p.x * 12.9 + p.z * 78.2) >= 0 ? 1 : -1);
   const along = new THREE.Vector3(1, 0, 0), off = new THREE.Vector3();
+  // clipped the rim of a roof with its middle still outside: it tips in onto it
+  let rim = -Infinity;
+  if (!wall && !leaf && normal && Math.hypot(normal.x, normal.z) > 0.02 && groundAt() < p.y - 1) {
+    rim = p.y - 0.4 * normal.y;
+    v.addScaledVector(off.set(normal.x, 0, normal.z).normalize(), -v.dot(off) - Math.min(9, 2.8 * Math.sqrt(grip))); // (far enough in for the scene to stand)
+  }
   let sink = 3, lie = 0; // m/s, and the height of the ground it is over
-  if (wall) {
-    off.set(normal.x, 0, normal.z).normalize();
+  if (leaf) {
+    // a leaf's pace, a little quicker from high up so nobody has to wait
+    sink = clamp((p.y - groundAt()) / 2.4, 2.4, 8);
+    off.set(normal?.x ?? 0, 0, normal?.z ?? 0);
+    if (off.lengthSq() < 1e-4) off.set(v.x, 0, v.z);
+    off.normalize();
     along.set(-off.z, 0, off.x).multiplyScalar(lean);
+  }
+  if (wall) {
     // off the wall: a little of the speed comes back, some carries on along it
     const vn = v.dot(off);
     v1.copy(v).addScaledVector(off, -vn).multiplyScalar(0.35);
     v1.y = clamp(v1.y, -1, 0.6);
     v1.addScaledVector(off, clamp(-vn * 0.16, 0.5, 1.8));
-    // a leaf's pace, a little quicker from high up so nobody has to wait
-    sink = clamp((p.y - groundAt()) / 2.4, 2.4, 8);
     rate.x = 5; rate.y = lean * 2.2; rate.z = -lean * 3; // the nose rides up as it gives
   }
 
@@ -80,6 +95,8 @@ function simulate(world, { position, velocity, quaternion, normal, cling = false
   for (let i = 1; t < MAX_TIME; i++) {
     t += STEP;
     lie = groundAt();
+    if (rim > lie && t < 0.6) lie = rim;
+    if (leaf) sink = Math.max(sink, clamp((p.y - lie) / 2.4, 2.4, 8)); // (it may go over a second edge)
     const h = STEP;
     if (wall && t <= HIT_TIME) {
       v.lerpVectors(v0, v1, smooth(t / HIT_TIME));
@@ -96,10 +113,10 @@ function simulate(world, { position, velocity, quaternion, normal, cling = false
       v.y -= G * h;
     } else {
       // the last few metres are the gentlest: it floats onto the street
-      const pace = wall ? 1.5 + (sink - 1.5) * smooth((p.y - lie) / 4) : sink;
+      const pace = leaf ? 1.5 + (sink - 1.5) * smooth((p.y - lie) / 4) : sink;
       const fall = Math.max(0, -v.y) / pace;
       v.y -= G * h * (1 - Math.min(1.8, fall * fall));
-      if (wall) {
+      if (leaf) {
         // a falling leaf: side to side, tipping into each swing
         const w = smooth((t - HIT_TIME) / 0.7), sway = 1.3 * w * Math.cos(t * 3.5);
         const k = 1 - Math.exp(-2.6 * h);
@@ -113,7 +130,7 @@ function simulate(world, { position, velocity, quaternion, normal, cling = false
     p.addScaledVector(v, h);
 
     // what it meets
-    let floor = groundAt() + FLOOR_R, landed = false;
+    let floor = Math.max(groundAt(), t < 0.6 ? rim : -Infinity) + FLOOR_R, landed = false;
     if (!cling) {
       probe.copy(p);
       let c = collide(FLOOR_R);
@@ -121,7 +138,7 @@ function simulate(world, { position, velocity, quaternion, normal, cling = false
         landed = true;
         if (c.point && c.point.y + FLOOR_R > p.y) floor = Math.max(floor, Math.min(c.point.y + FLOOR_R, p.y + 0.02));
       }
-      if (p.y <= floor) { landed = true; p.y = floor; }
+      if (p.y <= floor) { landed = true; p.y = floored && floor - p.y > 0.01 ? p.y + (floor - p.y) * Math.min(1, 25 * h) : floor; } // (over a low sill: eased)
       probe.copy(p); probe.y += SIDE_R + 0.03;
       c = collide(SIDE_R);
       if (c && c.kind === 'solid' && c.normal && Math.abs(c.normal.y) < 0.7) {
@@ -150,7 +167,7 @@ function simulate(world, { position, velocity, quaternion, normal, cling = false
     // attitude: where it would like to point, through a soft spring
     if (floored) { aim.x = 0; aim.z = lean * 0.13; }
     else if (cling) { aim.x = 0.2; aim.z = lean * 0.2; aim.y = ang.y; }
-    else if (wall) {
+    else if (leaf) {
       const w = smooth((t - HIT_TIME) / 0.7);
       aim.x = w * (-0.22 + 0.16 * Math.sin(t * 7));
       aim.z = -lean * w * 0.55 * Math.cos(t * 3.5 + 0.5);
@@ -208,7 +225,7 @@ export function createFallCamera(camera, fall, velocity, world) {
   const a = { p: lp.clone(), v: velocity.clone() }, b = { p: lp.clone(), v: velocity.clone() };
   const now = lp.clone(), prev = lp.clone(), pv = new THREE.Vector3(), acc = new THREE.Vector3();
   const pos = camera.position.clone(), look = lp.clone().add(look0), off = new THREE.Vector3(), tmp = new THREE.Vector3();
-  let t = 0, pull = 1;
+  let t = 0, pull = 1, pullV = 0;
   const follow = (s, w, h) => {
     acc.subVectors(now, s.p).multiplyScalar(w * w);
     acc.addScaledVector(tmp.subVectors(pv, s.v), 2 * w);
@@ -236,7 +253,11 @@ export function createFallCamera(camera, fall, velocity, world) {
       // something solid where it wants to be: closer to the letter, eased
       let want = 1;
       for (const k of [1, 0.6, 0.35]) { want = k; if (!blocked(tmp.copy(a.p).addScaledVector(off, k))) break; }
-      pull += (want - pull) * (1 - Math.exp(-dt / 0.15));
+      for (let left = dt; left > 1e-9; left -= 1 / 120) {
+        const h = Math.min(1 / 120, left);
+        pullV += (36 * (want - pull) - 12 * pullV) * h;
+        pull += pullV * h;
+      }
       pos.copy(a.p).addScaledVector(off, pull);
       const g = Number(world?.groundHeight?.(pos.x, pos.z));
       // (a soft floor: it levels out over the street instead of touching down on it)
