@@ -849,6 +849,12 @@ export function createLife(group, mats) {
         const lat = walkLane(p.line, p.along, ROAD_HALF + 0.9 + off, p.off, p.side);
         const pos = onLine(p.line, p.along, p.side * lat), x = pos[0], z = pos[1];
         if (far(x, z)) { if (!M) p.placed = false; peds.setMatrixAt(i, HIDE); decals.setMatrixAt(D_PED + i, HIDE); continue; }
+        if (down) { // a letter on the ground, the camera lying beside it: nobody walks over them
+          const dx = focus.x - x, dz = focus.z - z, z0 = p.line.axis === 'z';
+          if (Math.hypot(dx, dz) < 1.6) { peds.setMatrixAt(i, HIDE); decals.setMatrixAt(D_PED + i, HIDE); continue; } // already there
+          const ahead = (z0 ? dz : dx) * p.dir;
+          if (!M && !p.stand && ahead > 0 && ahead < 6 && Math.abs(z0 ? dx : dz) < 2.6) p.dir = -p.dir;
+        }
         let to = headingOf(p.line, p.dir);
         if (!p.stand) to -= Math.atan((walkLane(p.line, p.along + p.dir * 0.2, ROAD_HALF + 0.9 + off, p.off, p.side) - lat) * 5) * p.side * p.dir;
         if (p.stand) to = M ? headingOf(p.line, -1) : p.phase < 3.1 ? headingOf(p.line, 1) : p.phase; // two who talk face each other
