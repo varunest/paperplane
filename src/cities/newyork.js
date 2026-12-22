@@ -31,6 +31,7 @@ export const newyork = {
   airRise: 0,
   // the wind lives up among the roofs, and comes down with the city toward her plaza
   airLift: 46,
+  airPower: 1.15,
   airCeiling: 150,
   stringY: 5.5,
   trees: null,

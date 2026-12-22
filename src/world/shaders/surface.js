@@ -14,6 +14,7 @@
 import { noiseTexture } from '../../core/noiseTex.js';
 import { HS, PX, PZ, Z0, ROAD_HALF } from '../grid.js';
 import { TRAM_LINE } from '../tiles.js';
+import { CITY } from '../../cities/index.js';
 
 const f = (x) => Number(x).toFixed(4);
 
@@ -212,7 +213,7 @@ void ppSurface(inout vec3 col, inout float rough) {
       col *= 1.0 - 0.38 * gutter;
       col *= 1.0 - 0.36 * damp;
       rough = mix(rough, 0.36, damp);
-      if (axis > 0.5 && axis != 2.0 && abs(p.x - ${f(TRAM_LINE.n * PX)}) < 1.2 && p.y < ${f(TRAM_LINE.z0)} && p.y > ${f(TRAM_LINE.z1)}) {
+      if (${CITY.life.tram} && axis > 0.5 && axis != 2.0 && abs(p.x - ${f(TRAM_LINE.n * PX)}) < 1.2 && p.y < ${f(TRAM_LINE.z0)} && p.y > ${f(TRAM_LINE.z1)}) {
         // ---- tram rails, let into the road: polished head, dark flangeway, a strip of sealant
         float rx = abs(p.x - ${f(TRAM_LINE.n * PX)}) - 0.72;
         float bed = sLine(rx + 0.01, 0.1, fw.x), slot = sLine(rx + 0.055, 0.018, fw.x), head = sLine(rx, 0.034, fw.x);

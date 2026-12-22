@@ -635,7 +635,7 @@ function crossingProps(tile, c, r) {
 
 // ------------------------------------------------------------------ plaza
 /** What a city's hooks may use (cities/hooks.js). */
-const cityApi = { makeBuilding, sides, at, inRect, segPoint, apartmentBuildings, DISTRICTS, APT, HOME_RECT, HER_DISTANCE };
+const cityApi = { blockLayout, makeBuilding, sides, at, inRect, segPoint, apartmentBuildings, DISTRICTS, APT, HOME_RECT, HER_DISTANCE };
 
 function layoutPlaza(tile) {
   const L = plazaLayout();

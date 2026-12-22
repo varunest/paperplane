@@ -52,13 +52,13 @@ export const WIND_TUNING = {
 export function thermalGain(s, T = WIND_TUNING) {
   const k = Math.min(1, Math.max(0, (s - 900) / 900));
   const e = 1 - Math.min(1, Math.max(0, (s - 400) / 300));
-  return T.thermalK * (1 + T.lateBoost * k * k * (3 - 2 * k) + (T.earlyBoost ?? 0) * e * e * (3 - 2 * e));
+  return T.thermalK * CITY.airPower * (1 + T.lateBoost * k * k * (3 - 2 * k) + (T.earlyBoost ?? 0) * e * e * (3 - 2 * e));
 }
 
 /** Highest a lift may reach at guide s: over a tall city it comes down with the glide toward her. */
 export function airCeiling(s) {
   if (!CITY.airLift || s > HER_DISTANCE) return CITY.airCeiling;
-  return Math.min(CITY.airCeiling, 42 + Math.max(0, HER_DISTANCE - 60 - s) * 0.17);
+  return Math.min(CITY.airCeiling, 26 + Math.max(0, HER_DISTANCE - 60 - s) * 0.17);
 }
 /** How far above their usual height the street winds blow at guide s. */
 export function airLift(s) {
@@ -245,7 +245,7 @@ export function generateTileWinds(tile, r, blockAt) {
     if (!chance(r, 0.75)) continue;
     const R = blk.rect;
     const x = (R.x0 + R.x1) / 2 + range(r, -12, 12) * (chance(r, 0.5) ? 1 : 0), z = (R.z0 + R.z1) / 2 + range(r, -20, 20);
-    const w = { type: 'thermal', center: new Vector3(x, 0.2, z), radius: range(r, 9, 11), top: range(r, 34, 44), strength: range(r, 0.95, 1.1) * thermalGain(blk.s, T), s: blk.s, kind: 'park' };
+    const w = { type: 'thermal', center: new Vector3(x, 0.2, z), radius: range(r, 9, 11), top: Math.min(airCeiling(blk.s), range(r, 34, 44) + 1.7 * airLift(blk.s)), strength: range(r, 0.95, 1.1) * thermalGain(blk.s, T), s: blk.s, kind: 'park' };
     winds.push(w);
     thermals.push(w);
   }

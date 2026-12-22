@@ -28,6 +28,7 @@ export const kyoto = {
   },
   airRise: 10, // its roofs are low: without this a climb would buy half the glide
   airLift: 0,
+  airPower: 1,
   airCeiling: 110,
   setts: true,
   stringY: 4.3,

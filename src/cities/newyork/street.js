@@ -81,14 +81,21 @@ function extraColliders(e, add) {
 /** Signs up the fronts on the last streets before her plaza. */
 function street(tile, g, r, api) {
   if (g.district !== 'cafe') return;
+  // the front a sign hangs on: a building three metres in from the sidewalk's edge
+  const front = (t, side) => {
+    const p = api.segPoint(g, t, side * 15);
+    return api.blockLayout(...(side < 0 ? g.left : g.right)).buildings.find((b) => Math.abs(p.x - b.cx) < (b.az ? b.halfB : b.halfA) && Math.abs(p.z - b.cz) < (b.az ? b.halfA : b.halfB));
+  };
   for (const side of [-1, 1]) {
     for (let t = range(r, 6, 10); t < g.len - 6; t += range(r, 13, 18)) {
       let y = range(r, 6, 8);
       const w = range(r, 3.6, 5.6), p = api.segPoint(g, t, side * 11.6);
       if (api.blocked(p) || !chance(r, 0.85)) continue;
+      const A = front(t - w, side), B = front(t + w, side);
+      if (!A || !B) continue;
       for (let k = chance(r, 0.6) ? 2 : 1; k > 0; k--) {
         const h = range(r, 5, 9);
-        if (y + h > 23) break;
+        if (y + h > Math.min(A.tiers[0].y1, B.tiers[0].y1) - 1) break;
         const a = Math.floor(r() * LIGHTS.length), art = [a, (a + pick(r, [1, 2, 3])) % LIGHTS.length, (a + pick(r, [4, 5])) % LIGHTS.length];
         tile.extras.push({ kind: 'sign', x: p.x, z: p.z, nx: -side * g.rx, nz: -side * g.rz, w, y, h, art, seed: Math.floor(r() * 9999) });
         y += h + 1.2;

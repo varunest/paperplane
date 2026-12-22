@@ -158,6 +158,13 @@ function block(blk, r, api) {
       lot(api, blk, r, { cx: (R.x1 + x) / 2, cz, halfA, halfB: (R.x1 - x) / 2 - 0.15, side: -1, street: S.E, colors }),
     );
   }
+  // the end lots look onto the cross streets as well
+  for (const b of blk.buildings) {
+    const f = b.streetFaces ?? [b.side > 0 ? '-b' : '+b'];
+    if (b.cz - b.halfA < R.z0 + 1) f.push('+a');
+    if (b.cz + b.halfA > R.z1 - 1) f.push('-a');
+    b.streetFaces = f;
+  }
   return true;
 }
 

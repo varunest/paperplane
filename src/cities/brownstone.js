@@ -17,6 +17,7 @@ export const brownstone = {
   setts: false,           // stone setts on every street (else only in the old town), no road paint
   airRise: 0,             // m the lift reaches above the usual height over the local roofs
   airLift: 0,             // m the street winds blow above their usual height (less near her plaza)
+  airPower: 1,            // strength of the warm columns
   airCeiling: 110,        // m: no lift reaches higher
   stringY: 5.5,           // m: the lowest a line may cross a street
   trees: null,            // {avenue, park, court}: tree kinds to pick from instead of the defaults
