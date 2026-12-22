@@ -208,13 +208,18 @@ function massing(blk, r, api) {
 
 /** His house: a tall timber inn at the end of the avenue, lower ones shoulder to shoulder with it. */
 function apartment(b, APT) {
-  const roofs = [];
-  for (let k = 1; k < APT.floors; k++) {
-    const y = APT.base + k * APT.floorH + 0.34;
-    if (y > 1.5) roofs.push({ ...skirt({ ha: b.halfA, hb: b.halfB, y, out: k === 2 ? 1.5 : 0.95, drop: k === 2 ? 0.85 : 0.56 }), ghost: true });
+  // it steps in by a whole bay a side, so his window stays on the facade's grid
+  const roofs = [], tiers = [], bays = (k) => (k < 3 ? 9 : k < 6 ? 7 : 5);
+  for (let k = 0; k < APT.floors; k++) {
+    const y0 = APT.base + k * APT.floorH, hb = bays(k) * APT.bay / 2, last = tiers[tiers.length - 1];
+    if (last?.halfB === hb) last.y1 = y0 + APT.floorH; else tiers.push(tier(b.halfA, hb, last ? y0 : 0, y0 + APT.floorH));
+    if (y0 < 1.5) continue;
+    const step = bays(k) < bays(k - 1);
+    roofs.push({ ...skirt({ ha: b.halfA, hb, y: y0 + (step ? 0.75 : 0.34), out: 1.05, outB: step ? APT.bay + 1.1 : 1.05, drop: step ? 1.0 : 0.56, lift: step ? 0.3 : 0.12 }), ghost: true });
   }
-  roofs.push(irimoya({ ha: b.halfA, hb: b.halfB, y: APT.top - 0.2, rise: 6.2, over: 1.5, lift: 0.5, curve: 0.38, n: 5 }));
-  return { ...b, top: top(roofs[roofs.length - 1]), color: 0xe0d6c2, form: { kind: 'keep', mat: 1, roofs } };
+  tiers[tiers.length - 1].y1 = APT.top - 0.4;
+  roofs.push(irimoya({ ha: b.halfA, hb: tiers[tiers.length - 1].halfB, y: APT.top - 0.4, rise: 5.2, over: 1.5, lift: 0.5, curve: 0.38, n: 5 }));
+  return { ...b, tiers, collideInset: 1, top: top(roofs[roofs.length - 1]), color: 0xe0d6c2, form: { kind: 'keep', mat: 1, roofs } };
 }
 
 function home(blk, r, api) {
@@ -276,7 +281,7 @@ function plaza(tile, api) {
     const p = api.at(s, lat);
     if (api.inRect(tile.rect, p.x, p.z)) tile.extras.push({ kind, x: p.x, z: p.z, ax: -p.tz, az: p.tx, ...o });
   };
-  put('torii', S - 96, 0, { w: 9.2, h: 15.5 });
+  put('torii', S - 96, 0, { w: 9.2, h: 27 }); // tall as Heian's: the wind carries the plane in under it
   for (const s of [-84, -70, -30, -18, 18, 30]) for (const l of [-7.6, 7.8]) put('toro', S + s, l);
 }
 

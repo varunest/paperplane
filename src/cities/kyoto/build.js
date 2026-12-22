@@ -313,6 +313,12 @@ function balustrade(b, ha, hb, y, P, rgb, lod) {
   P.surf(0);
 }
 
+/** His window in a storey narrower than the ground floor: the same place, counted from its own corner. */
+function shiftHole(APT, halfB) {
+  const d = (APT.width / 2 - halfB) / APT.bay;
+  return { ...APT.hole, u0: APT.hole.u0 - d, u1: APT.hole.u1 - d };
+}
+
 function* building(b, F, P, C, api) {
   const form = b.form, lod = b.lod ?? 0, fr = frame(b), seed = b.seed ?? 1;
   const r = mulberry32(seed * 9973 + 17);
@@ -332,7 +338,7 @@ function* building(b, F, P, C, api) {
     const fb = form.kind === 'pagoda' || form.kind === 'hall' ? foot : base, h = form.kind === 'pagoda' || form.kind === 'hall' ? t.y1 - foot : fh;
     for (const [name, p0, p1, out] of [['+a', c(1, -1), c(1, 1), [b.ax, 0, b.az]], ['-a', c(-1, 1), c(-1, -1), [-b.ax, 0, -b.az]], ['+b', c(1, 1), c(-1, 1), [fr.bx, 0, fr.bz]], ['-b', c(-1, -1), c(1, -1), [-fr.bx, 0, -fr.bz]]]) {
       F.w = style(body && name[1] === 'a'); F.color(wallRGB);
-      api.wall(F, p0, p1, foot, t.y1 + (k === b.tiers.length - 1 ? 0.1 : 0.5), out, fb, h, bay, keep && name === '+a' ? api.APT.hole : null);
+      api.wall(F, p0, p1, foot, t.y1 + (k === b.tiers.length - 1 ? 0.1 : 0.5), out, fb, h, bay, keep && name === '+a' && t.y0 < api.APT.holeY0 && t.y1 > api.APT.holeY1 ? shiftHole(api.APT, B) : null);
     }
     if (lod === 0 && k % 2) yield;
   }
@@ -341,7 +347,7 @@ function* building(b, F, P, C, api) {
   const gableW = [seed % 997, 0, 0, TIMBER + 0.1 * (form.mat === 2 ? 2 : form.mat)];
   let n = 0;
   for (const roof of form.roofs) {
-    const under = b.tiers[keep ? 0 : Math.min(n, b.tiers.length - 1)];
+    const under = keep ? b.tiers.findLast((t) => t.y0 < roof.rings[0].y + 0.6) : b.tiers[Math.min(n, b.tiers.length - 1)];
     drawRoof(b, fr, roof, F, P, lod, tile, under, gableW, seed);
     n++;
     if (lod === 0) yield;
@@ -414,7 +420,7 @@ function* building(b, F, P, C, api) {
   if (keep) {
     // rails and the odd lantern along its storeys, clear of the open window and the way out of it
     const f = faceFrame(b, T0, '+a');
-    for (let k = 1; k < 8; k++) {
+    for (let k = 1; k < 3; k++) {
       if (base + k * fh < 2) continue;
       for (const o of [-9.6, -7.2, 7.2, 9.6]) if (r() < 0.5) { const [x, z] = f.pos(o, 0.72); chochin(P, x, base + (k + 1) * fh - 0.75, z, 0.19, 0.5, k % 3 === 0); }
     }

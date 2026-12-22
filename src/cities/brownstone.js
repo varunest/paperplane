@@ -13,6 +13,7 @@ export const brownstone = {
 
   districts: null,        // per-district overrides of world/districts.js DISTRICTS
   setts: false,           // stone setts on every street (else only in the old town), no road paint
+  airRise: 0, // m the lift reaches above the usual height over the local roofs
   stringY: 5.5,           // m: the lowest a line may cross a street
   trees: null,            // {avenue, park, court}: tree kinds to pick from instead of the defaults
   streetProps: null,      // the only street furniture kinds it has (null: all)

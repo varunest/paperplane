@@ -133,6 +133,23 @@ export function buildColliders(chunk) {
         ax: b.ax, az: b.az, ha, hb: t.halfB, y0: t.y0, y1: t.y1,
       });
     }
+    for (const roof of b.form?.roofs ?? []) {
+      // pitched tiles (cities/kyoto/roofs.js); a ghost is drawn but never in the way
+      if (roof.ghost) continue;
+      const R = roof.rings;
+      addCollider(chunk, {
+        shape: 'roof', kind: 'solid', tag: b.landmark ?? 'building', rings: R,
+        cx: b.cx, cz: b.cz, ax: b.ax, az: b.az, ha: R[0].a, hb: R[0].b, y0: R[0].y - 0.2, y1: R[R.length - 1].y,
+      });
+    }
+    if (b.form?.pent && b.side) {
+      // the tiled skirt over a shop front
+      const { y, depth } = b.form.pent, v = -b.side * (b.tiers[0].halfB + depth / 2);
+      addCollider(chunk, {
+        shape: 'box', kind: 'solid', tag: b.landmark ?? 'building', cx: b.cx - b.az * v, cz: b.cz + b.ax * v, ax: b.ax, az: b.az,
+        ha: b.tiers[0].halfA, hb: depth / 2, y0: y - 0.2, y1: y + depth * 0.3,
+      });
+    }
     const spec = detailSpec(b);
     const top = b.tiers[b.tiers.length - 1];
     if (b.roof?.tank || (spec.roofKind === 'tanks' && top.halfA > 3.5 && top.halfB > 3.5)) {

@@ -20,6 +20,7 @@ import { Vector3 } from 'three';
 import { HER_DISTANCE } from '../core/config.js';
 import { pathFrame, projectToPath } from '../core/path.js';
 import { range, chance, irange } from '../core/rng.js';
+import { CITY } from '../cities/index.js';
 import { districtIdAt, RIVER } from './districts.js';
 import { plazaLayout } from './landmarks.js';
 import { at } from './chunks.js';
@@ -122,7 +123,7 @@ export function generateTileWinds(tile, r, blockAt) {
     const squeeze = g.char === 'canyon'
       ? Math.min(1, Math.max(0.35, (walls - 14) / 36))
       : g.char === 'busy' ? Math.min(0.5, Math.max(0, (walls - 18) / 50)) : Math.min(0.25, Math.max(0, (walls - 16) / 60));
-    if (walls > 0) h = Math.min(h, Math.max(9, walls - 3)); // stay below the cornices
+    if (walls > 0) h = Math.min(h, Math.max(9, walls + CITY.airRise / 2 - 3)); // stay below the cornices
     const P = (t) => new Vector3(g.ox + g.ax * t, h, g.oz + g.az * t);
     let points = sgn > 0 ? [P(t0), P(t1)] : [P(t1), P(t0)];
     // around a guide corner: follow it into the cross street at the far intersection
@@ -179,7 +180,7 @@ export function generateTileWinds(tile, r, blockAt) {
       const x = c.x + (alongZ ? od : ow), z = c.z + (alongZ ? ow : od);
       const around = blocksAround(c);
       const local = blockTop(around, c.x, c.z, 20);
-      const top = Math.min(110, Math.max(30, local + range(r, T.thermalTop[0], T.thermalTop[1])));
+      const top = Math.min(110, Math.max(30, local + CITY.airRise + range(r, T.thermalTop[0], T.thermalTop[1])));
       if (clearOfSkybridges(x, z, radius)) {
         const w = { type: 'thermal', center: new Vector3(x, 0, z), radius, top, strength: range(r, 0.95, 1.15) * (1 - 0.1 * later) * thermalGain(c.s, T), s: c.s, kind: 'street' };
         winds.push(w);
@@ -221,7 +222,7 @@ export function generateTileWinds(tile, r, blockAt) {
       const bx = -b.az, bz = b.ax;
       const x = b.cx + b.ax * t.offA + bx * t.offB, z = b.cz + b.az * t.offA + bz * t.offB;
       const radius = Math.min(9.5, Math.max(6.5, Math.min(t.halfA, t.halfB) + 3));
-      const w = { type: 'thermal', center: new Vector3(x, b.top, z), radius, top: b.top + range(r, 18, 26), strength: range(r, 0.9, 1.1) * T.roofK, s: blk.s, kind: 'roof' };
+      const w = { type: 'thermal', center: new Vector3(x, b.top, z), radius, top: b.top + CITY.airRise + range(r, 18, 26), strength: range(r, 0.9, 1.1) * T.roofK, s: blk.s, kind: 'roof' };
       winds.push(w);
       thermals.push(w);
     }

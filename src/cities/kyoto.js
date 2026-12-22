@@ -24,6 +24,7 @@ export const kyoto = {
     cafe: { ...HOUSE, colors: EARTH, avenueTrees: 0.8, stringLights: [3, 4], tables: 0.12 },
     plaza: { ...HOUSE, colors: EARTH, stringLights: 0 },
   },
+  airRise: 10, // its roofs are low: without this a climb would buy half the glide
   setts: true,
   stringY: 4.3,
   trees: {

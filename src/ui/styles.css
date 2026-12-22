@@ -59,7 +59,11 @@
 .pp-cta { font-style: italic; font-size: clamp(18px, 1.75vw, 24px); letter-spacing: .02em; animation: pp-breathe 5.2s ease-in-out infinite; }
 .pp-best { margin-top: 1.5vh; font-size: clamp(14px, 1.15vw, 16px); letter-spacing: .02em; display: inline-flex; align-items: center; gap: 10px; }
 .pp-seal { width: 27px; height: 20px; flex: none; transform: rotate(-4deg); }
-.pp-cities { margin-top: 2.6vh; display: flex; flex-wrap: wrap; gap: 14px 20px; pointer-events: auto; }
+.pp-cities {
+  position: absolute; left: clamp(16px, 2.4vw, 34px); bottom: clamp(14px, 2.4vw, 30px); max-width: calc(100vw - 110px);
+  display: flex; flex-wrap: wrap-reverse; gap: 14px 20px; opacity: 0; animation: pp-in 1.6s ease var(--written, 0s) forwards;
+  text-shadow: 0 1px 2px rgba(var(--umber), .75), 0 0 12px rgba(var(--umber), .7);
+}
 .pp-stamp {
   appearance: none; border: 0; background: none; padding: 4px; margin: -4px; cursor: pointer; font: inherit; color: rgb(var(--cream)); text-shadow: inherit;
   display: flex; flex-direction: column; align-items: center; gap: 7px; min-width: 64px;
@@ -245,8 +249,6 @@
 .pp-map canvas { display: block; width: 100%; height: 100%; opacity: 0.35; transition: opacity 120ms linear; }
 .pp-hint { z-index: 2; }
 @media (max-height: 520px) {
-  .pp-cities { margin-top: 1.4vh; }
-  .pp-stamp { flex-direction: row; }
   .pp-map { width: clamp(100px, 27vh, 130px); }
   .pp-title { padding-top: 7vh; }
   .pp-leaf { padding: 20px 34px 10px; }
@@ -257,8 +259,8 @@
 @media (max-width: 700px) { .pp-hint { bottom: 178px; padding-left: 28px; padding-right: 28px; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .pp-cta, .pp-glow, .pp-dart, .pp-pen, .pp-under, .pp-leaf, .pp-panel, .pp-panel i, .pp-cast, .pp-wax { animation: none !important; }
-  .pp-glow, .pp-dart, .pp-under { opacity: 1; }
+  .pp-cta, .pp-glow, .pp-dart, .pp-pen, .pp-under, .pp-cities, .pp-leaf, .pp-panel, .pp-panel i, .pp-cast, .pp-wax { animation: none !important; }
+  .pp-glow, .pp-dart, .pp-under, .pp-cities { opacity: 1; }
   .pp-pen { stroke-dashoffset: 0; }
   .pp-stamp-paper { transition: none; }
 }

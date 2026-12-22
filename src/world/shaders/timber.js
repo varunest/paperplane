@@ -31,10 +31,10 @@ export const TIMBER_SURFACE = /* glsl */`
     float lip = 1.0 - smoothstep(0.0, 0.2, 1.0 - fy);
     col *= mix(0.9, 1.0 - 0.45 * lip, ky);
     col *= mix(0.86, 0.62 + 0.5 * roll, kx);
-    fH = (temple ? 0.075 : 0.045) * roll * kx + 0.028 * (1.0 - fy) * ky;
+    fH = (temple ? 0.075 : 0.045) * roll * kx + 0.02 * (1.0 - fy) * smoothstep(0.0, 0.3, fy) * ky;
     fAO = mix(1.0, 0.6 + 0.4 * roll, kx);
-    fRough = 0.46 + 0.22 * hid * k2 + 0.12 * nMid.g;
-    fF0 = 0.045; fF90 = 0.75;
+    fRough = 0.58 + 0.2 * hid * k2 + 0.12 * nMid.g;
+    fF90 = 0.4;
   } else if (style > 7.5) {
     // --------------------------------------------------------------- timber walls
     vec2 cell = floor(uv), f = fract(uv), cs = vec2(bay, fh), p = f * cs;
@@ -57,6 +57,7 @@ export const TIMBER_SURFACE = /* glsl */`
     lime *= mix(1.0, 0.68, 1.0 - smoothstep(0.2, 1.7, vWPos.y));
     col = lime;
     fRough = 0.9;
+    fF90 = 0.25; // (no relief at the timbers' edges: a low sun would glint on every one)
     fH = (nMid.r - 0.5) * 0.008;
 
     float open = 0.0, lattice = 0.0, paper = 0.0, timber = 0.0;
@@ -98,8 +99,8 @@ export const TIMBER_SURFACE = /* glsl */`
       fRough = mix(fRough, 0.72, board);
     }
     col = mix(col, wood * 1.05, timber);
-    fH += 0.03 * timber * (1.0 - smoothstep(0.03, 0.15, px));
-    fRough = mix(fRough, mat > 1.5 && mat < 2.5 ? 0.5 : 0.7, timber);
+    fH *= 1.0 - timber;
+    fRough = mix(fRough, mat > 1.5 && mat < 2.5 ? 0.62 : 0.8, timber);
 
     if (!blank && mat < 3.5 && cell.y >= 0.0) {
       float D = 0.1;
@@ -137,7 +138,7 @@ export const TIMBER_SURFACE = /* glsl */`
       fEmit = em * shadeK * open * (1.0 - bars);
       fRough = mix(fRough, 0.75, open);
       fAO *= mix(1.0, mix(0.6, 1.0, bars), open);
-      fH = mix(fH, 0.02 * bars * barK, open);
+      fH *= 1.0 - open;
       fWin = open * (1.0 - bars) * 0.5;
     }
   } else`;

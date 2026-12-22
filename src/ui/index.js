@@ -40,7 +40,7 @@ const INK = { full: [44, 28, 24], pale: [102, 72, 56], nib: 1.32, font: 'Georgia
 const WRITE_AT = 1900;                    // ms: the sheet has unfolded; the pen starts
 const WORD_MS = 125;                      // ms a word takes to write
 
-/** The cities as postage stamps under the title; the one being flown is postmarked. */
+/** The cities as postage stamps in the corner of the title, clear of where one clicks to throw; the one being flown is postmarked. */
 function stampRow(cities, city) {
   return '<div class="pp-cities" role="group" aria-label="choose a city">' + cities.map((c) => {
     const here = c.id === city;
@@ -189,8 +189,8 @@ export function createUI(root, events) {
       title.style.setProperty('--written', reduced() ? '0s' : `${(mark.seconds * 0.6).toFixed(2)}s`);
       title.innerHTML = `<div class="pp-shade"></div><h1 class="pp-name"><span class="pp-sr">Paper Plane</span>${mark.html}</h1>`
         + `<div class="pp-under"><div class="pp-cta">click to throw</div>`
-        + (bits ? `<div class="pp-best">${delivered ? SEAL : ''}<span>${bits}</span></div>` : '')
-        + (cities.length > 1 ? stampRow(cities, city) : '') + `</div>`;
+        + (bits ? `<div class="pp-best">${delivered ? SEAL : ''}<span>${bits}</span></div>` : '') + `</div>`
+        + (cities.length > 1 ? stampRow(cities, city) : '');
       for (const b of title.querySelectorAll('.pp-stamp')) {
         b.addEventListener('click', () => { if (b.dataset.city !== city) onCity?.(b.dataset.city); });
       }
@@ -202,7 +202,7 @@ export function createUI(root, events) {
           window.removeEventListener('keydown', onDown);
         };
         const onDown = (e) => {
-          if (e.target?.closest?.('.pp-mute, .pp-cities')) return;
+          if (e.target?.closest?.('.pp-mute, .pp-stamp:not(.is-here)')) return;
           // keyboard: Space or Enter throws (not while a button has focus)
           if (e.type === 'keydown' && (e.repeat || (e.key !== ' ' && e.key !== 'Enter') || e.target?.closest?.('button'))) return;
           if (e.type === 'keydown') e.preventDefault();

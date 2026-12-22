@@ -37,9 +37,9 @@ export function pyramid({ h, y, rise, over = 1.6, curve = 0.4, lift = 0.4, n = 3
 }
 
 /** A skirt round a body: from the eave in to the walls of the storey above (ha, hb), whose foot is at y. */
-export function skirt({ ha, hb, y, out = 1.1, drop = 0.6, curve = 0.3, lift = 0.12, temple = false }) {
+export function skirt({ ha, hb, y, out = 1.1, outB = out, drop = 0.6, curve = 0.3, lift = 0.12, temple = false }) {
   const rings = [];
-  for (const t of [0, 0.5, 1]) rings.push({ a: ha + out * (1 - t), b: hb + out * (1 - t), y: y - drop + drop * bend(t, curve) });
+  for (const t of [0, 0.5, 1]) rings.push({ a: ha + out * (1 - t), b: hb + outB * (1 - t), y: y - drop + drop * bend(t, curve) });
   return { rings, lift, inset: 0, temple };
 }
 
