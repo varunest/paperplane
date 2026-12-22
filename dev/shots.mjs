@@ -46,7 +46,7 @@ const [W, H] = opt('size', '1280x720').split('x').map(Number);
 mkdirSync(outDir, { recursive: true });
 const jobs = (names.length ? names : Object.keys(SHOTS)).map((n) => (n.startsWith('{') ? JSON.parse(n) : { name: n, ...SHOTS[n] }));
 
-const server = await createServer({ root: ROOT, configFile: resolve(ROOT, 'vite.config.js'), server: { port: Number(opt('port', 5300)), strictPort: false, open: false, hmr: false, watch: null }, logLevel: 'error' });
+const server = await createServer({ root: ROOT, configFile: resolve(ROOT, 'vite.config.js'), server: { port: Number(opt('port', 5300)), strictPort: false, open: false, hmr: false, watch: null }, logLevel: 'error', ...(process.env.VITE_CACHE ? { cacheDir: process.env.VITE_CACHE } : {}) });
 await server.listen();
 const url = server.resolvedUrls.local[0];
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--mute-audio'] });

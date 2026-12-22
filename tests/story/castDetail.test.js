@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { CAST, parseCast } from '../../src/story/cast/assets.js';
+import { SHAPES } from '../../src/story/cast/person.js';
 import {
   makeSoftMaterial, createThrower, createHer, createCleaner, createBird, createDog, createDuck,
   createHerSteps, createBirdSteps, createDogSteps, headR, headZ, strand,
@@ -109,5 +112,67 @@ describe('time-sliced builds', () => {
   it('the animals yield between their parts', () => {
     expect(count(createBirdSteps(m, owner())).n).toBeGreaterThan(3);
     expect(count(createDogSteps(m, owner())).n).toBeGreaterThan(0);
+  });
+});
+
+// last in the file: from here on createThrower and createCleaner return the modelled men
+describe('the modelled men (public/cast)', () => {
+  const dir = new URL('../../public/cast/', import.meta.url);
+  const load = async (name) => {
+    const b = readFileSync(new URL(`${name}.glb`, dir));
+    return parseCast(name, b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+  };
+  const V = () => new THREE.Vector3();
+  const settle = (p, s = 1.5) => { for (let i = 0; i < s * 60; i++) p.update(1 / 60); p.root.updateMatrixWorld(true); };
+  const make = { thrower: () => createThrower(), cleaner: () => createCleaner(makeSoftMaterial()) };
+  for (const name of ['thrower', 'cleaner']) {
+    it(`${name}: within budget, every texture there, credited`, async () => {
+      await load(name);
+      const p = make[name]();
+      expect(p.modelled).toBe(true);
+      const s = stats(p.root);
+      expect(s.bad).toBe(0);
+      expect(s.calls).toBeLessThanOrEqual(8);
+      expect(s.tris).toBeLessThan(45000);
+      const files = [`${name}.glb`, ...Object.values(CAST[name]).map(([f]) => f)];
+      for (const f of files) expect(readdirSync(dir)).toContain(f);
+      expect(files.reduce((n, f) => n + statSync(new URL(f, dir)).size, 0)).toBeLessThan(1.6e6);
+      expect(readFileSync(new URL('CREDITS.txt', dir), 'utf8')).toContain('CC0');
+      for (const k of ['root', 'hips', 'chest', 'head', 'arms', 'pose', 'look', 'material', 'update', 'toChest', 'dispose']) expect(p[k]).toBeDefined();
+      p.dispose();
+    });
+    it(`${name}: hands go where they are sent, feet stay planted, elbows never snap`, async () => {
+      await load(name);
+      const p = make[name]();
+      p.pose.idle = 0; p.pose.breath = 0;
+      const foot = (s) => { let f; p.root.traverse((o) => { if (o.isBone && o.name.replace(/\W/g, '') === `foot${s}`) f = o; }); return f.getWorldPosition(V()); };
+      settle(p);
+      const was = ['L', 'R'].map(foot);
+      p.arms.R.target.set(-0.2, 0.45, 0.35); p.arms.L.target.set(0.15, 0.1, 0.3);
+      p.pose.lean = 0.2; p.pose.twist = -0.4; p.pose.weight = 1;
+      settle(p);
+      for (const s of ['L', 'R']) {
+        const at = p.toChest(p.arms[s].hand.getWorldPosition(V()));
+        expect(at.distanceTo(p.arms[s].target)).toBeLessThan(0.01);
+      }
+      ['L', 'R'].forEach((s, i) => expect(foot(s).distanceTo(was[i])).toBeLessThan(0.01));
+      p.arms.R.target.set(-0.3, 1.5, 1.5);      // far out of reach: the arm goes long, nothing breaks
+      settle(p);
+      expect(p.arms.R.hand.getWorldPosition(V()).toArray().every(Number.isFinite)).toBe(true);
+      p.dispose();
+    });
+  }
+  it('the face: blinks close, a smile and raised brows arrive', async () => {
+    await load('cleaner');
+    const p = make.cleaner();
+    let face; p.root.traverse((o) => { if (o.isMesh && 'blink' in (o.morphTargetDictionary ?? {})) face ??= o; });
+    const I = (k) => face.morphTargetInfluences[face.morphTargetDictionary[k]];
+    settle(p); const calm = I('smile');
+    p.pose.smile = 0.6; p.pose.brow = 0.6; p.pose.lids = 1;
+    settle(p);
+    expect(I('smile')).toBeGreaterThan(calm + 0.4);
+    expect(I('blink')).toBeGreaterThan(0.85);
+    expect(Object.keys(SHAPES)).toEqual(expect.arrayContaining(['pinch', 'open', 'hold']));
+    p.dispose();
   });
 });

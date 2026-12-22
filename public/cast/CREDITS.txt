@@ -1,0 +1,15 @@
+The thrower and the window cleaner (thrower*, cleaner*, eyes.webp, knit.webp)
+
+Built by dev/cast/people from MakeHuman assets, taken as data from the npm package
+ara3d-data 1.4.0 (assets/LICENSE.txt). They are released under CC0 1.0
+(https://creativecommons.org/publicdomain/zero/1.0/): the MakeHuman core assets,
+September 2020, by Data Collection AB, Joel Palmius and Jonas Hauquier.
+Used, reshaped, re-cut and recoloured here:
+  base mesh, skeleton, skin weights, shape and expression targets
+  eyes high-poly with the brown iris; eyelashes 01; eyebrows 001 and 002
+  hair short02 (thrower), short04 (cleaner)
+  outfits male_casualsuit02 (thrower), male_worksuit01 (cleaner); shoes 01 and 02
+  skins young_caucasian_male, middleage_caucasian_male
+
+Made for this game: the knit, cables and fall of the sweater, the shirt collar, the beanie,
+the moustache and stubble, the squeegee.

@@ -15,6 +15,7 @@ import { createWorld } from './world/index.js';
 import { createFlight } from './flight/index.js';
 import { createAtmosphere } from './atmosphere/index.js';
 import { createStory } from './story/index.js';
+import { preloadCast } from './story/cast/assets.js';
 import { createUI } from './ui/index.js';
 import { createAudio } from './audio/index.js';
 import { titleShot } from './story/launch.js';
@@ -47,10 +48,14 @@ const devStart = params.has('start') ? Math.max(0, Number(params.get('start')) |
 const runRand = rngFor('run', Date.now()); // per-run randomness (captions, letters)
 
 // ---------------------------------------------------------------- wiring
+const throwerHere = preloadCast('thrower'); // on its way while the city is built
 const input = createInput(canvas);
 const world = createWorld(scene);
 const flight = createFlight(scene, camera, world, events);
 const atmosphere = createAtmosphere(renderer, scene, camera);
+// he is in the first picture: wait for him, but not for long (then the simpler figure stands in)
+await Promise.race([throwerHere, new Promise((r) => setTimeout(r, 4000))]);
+preloadCast('cleaner');
 const story = createStory(scene, camera, world, flight, events);
 const ui = createUI(uiRoot, events);
 const audio = createAudio(events);

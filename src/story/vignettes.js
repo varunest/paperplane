@@ -3,6 +3,7 @@
 // landing spot only for the vignette's lifetime and dispose them afterwards.
 import * as THREE from 'three';
 import { captions } from '../content/captions.js';
+import { directCleaner } from './cast/cleanerScene.js';
 import {
   createBirdSteps, createDogSteps, createDuckSteps, createCleanerSteps, makeSoftMaterial, tintSoftMaterial,
   ell, limb, lathe, torus, box, cyl, makeMesh, merge, detail, D,
@@ -930,37 +931,40 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
     ];
     const holdOut = [0, 0, 0];
     const m4 = new THREE.Matrix4(), pp = new THREE.Vector3(), sc = new THREE.Vector3(), qq = new THREE.Quaternion(), blade = new THREE.Vector3();
+    const act = man.modelled ? directCleaner({ man, group, cradle, at: man.root.position.clone().add(cradle.position), stuck, lands: drift.dur, mirror, floor, restQ, size: REST_LEN }) : null;
     return (time, dt) => {
       // cradle arrives from above with a damped sway
       const arrive = easeOutCubic(segment(time, 0, 1.6));
       cradle.position.y = (1 - arrive) * drop;
       cradle.rotation.z = Math.sin(time * 2.6) * 0.035 * Math.exp(-time * 0.9);
-      // facing: wall while wiping, out toward the light while reading
-      const turn = smoother(segment(time, 2.55, 3.05)) * (1 - smoother(segment(time, 4.6, 5.1)));
-      _v.lerpVectors(wallFacing, outFacing, turn).normalize();
-      man.root.rotation.y = Math.atan2(_v.x, _v.z);
-      // right hand: squeegee strokes; left: peel, hold up to the light, pocket
-      const wipe = time < 2.4 || time > 5.0;
-      const ph = time * 2.4;
-      if (wipe) {
-        man.arms.R.target.set(-0.12 + Math.sin(ph) * 0.12, 0.38 + Math.cos(ph * 0.5) * 0.12, 0.45);
-      } else man.arms.R.target.set(-0.17, 0.02, 0.12);
-      man.toChest(peelW, peel);
-      holdTrack[2][1][0] = holdTrack[3][1][0] = peel.x;
-      holdTrack[2][1][1] = holdTrack[3][1][1] = peel.y;
-      holdTrack[2][1][2] = holdTrack[3][1][2] = peel.z;
-      man.arms.L.target.fromArray(sampleTrack(holdTrack, time, holdOut));
       const fk = 1 - smoother(segment(time, 1.3, 2.3));
       foam.scale.set(fk * mirror, fk, fk);
-      man.pose.breath = 1 + Math.sin(segment(time, 4.2, 4.9) * Math.PI) * 2.5;    // the sigh
-      man.pose.shrug = Math.sin(segment(time, 4.2, 4.9) * Math.PI) * 0.02;
-      man.pose.headRoll = Math.sin(segment(time, 3.2, 4.3) * Math.PI) * 0.22;
-      man.look.weight = 1;
-      man.update(dt);
-      man.root.updateMatrixWorld(true);
+      const wipe = act ? time < 2.2 : time < 2.4 || time > 5.0;
+      let held = null;
+      if (act) { const r = act(time, dt); blade.copy(r.blade); held = r.letter; } else {
+        // facing: wall while wiping, out toward the light while reading
+        const turn = smoother(segment(time, 2.55, 3.05)) * (1 - smoother(segment(time, 4.6, 5.1)));
+        _v.lerpVectors(wallFacing, outFacing, turn).normalize();
+        man.root.rotation.y = Math.atan2(_v.x, _v.z);
+        // right hand: squeegee strokes; left: peel, hold up to the light, pocket
+        const ph = time * 2.4;
+        if (wipe) {
+          man.arms.R.target.set(-0.12 + Math.sin(ph) * 0.12, 0.38 + Math.cos(ph * 0.5) * 0.12, 0.45);
+        } else man.arms.R.target.set(-0.17, 0.02, 0.12);
+        man.toChest(peelW, peel);
+        holdTrack[2][1][0] = holdTrack[3][1][0] = peel.x;
+        holdTrack[2][1][1] = holdTrack[3][1][1] = peel.y;
+        holdTrack[2][1][2] = holdTrack[3][1][2] = peel.z;
+        man.arms.L.target.fromArray(sampleTrack(holdTrack, time, holdOut));
+        man.pose.breath = 1 + Math.sin(segment(time, 4.2, 4.9) * Math.PI) * 2.5;    // the sigh
+        man.pose.shrug = Math.sin(segment(time, 4.2, 4.9) * Math.PI) * 0.02;
+        man.pose.headRoll = Math.sin(segment(time, 3.2, 4.3) * Math.PI) * 0.22;
+        man.look.weight = 1;
+        man.update(dt);
+        man.root.updateMatrixWorld(true);
+      }
       // drips: glass beads wander down; squeegee drips fall to the deck while he wipes
-      man.arms.R.hand.getWorldPosition(blade);
-      group.worldToLocal(blade);
+      if (!act) { man.arms.R.hand.getWorldPosition(blade); group.worldToLocal(blade); blade.y -= 0.2; }
       for (let i = 0; i < ND; i++) {
         const s = dripSeeds[i];
         if (s.glass) {
@@ -970,20 +974,21 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
         } else {
           const cyc = ((time + s.delay) % 0.9) / 0.9;
           pp.copy(blade);
-          pp.x += (i - 11) * 0.03; pp.y -= 0.2 + cyc * cyc * 1.2; pp.z += 0.02;
+          pp.x += (i - 11) * 0.03; pp.y -= cyc * cyc * 1.2; pp.z += 0.02;
           sc.setScalar(wipe && time > 1.0 && pp.y > floor ? 1 - cyc * 0.4 : 0);
         }
         drips.setMatrixAt(i, m4.compose(pp, qq.identity(), sc));
       }
       drips.instanceMatrix.needsUpdate = true;
       if (time < 2.7) {
-        man.look.target = stuckW;
+        if (!act) man.look.target = stuckW;
         if (time < drift.dur) { const { p, q } = drift.at(time); planeCtl.set(p, q, lenAt(time, drift.dur)); }
         else {
           const slide = easeOutCubic(segment(time, drift.dur, drift.dur + 0.8)) * 0.15;
           planeCtl.set(_p.copy(stuckW).addScaledVector(UP, 0.15 - slide), restQ, REST_LEN);
         }
-      } else {
+      } else if (held) planeCtl.set(held.position, held.quaternion, held.size);
+      else {
         man.arms.L.hand.getWorldPosition(pocket);
         const toPocket = smoother(segment(time, 4.8, 5.3));
         if (toPocket > 0) {

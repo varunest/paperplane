@@ -28,27 +28,53 @@ const TRACK_R = [
   [1.85, [-0.02, 0.24, 0.42]],            // ...once more, pressing
   [2.3, [-0.13, 0.23, 0.31]],             // open the wings
   [2.8, [-0.1, 0.13, 0.29]],              // hold it close
-  [3.45, [-0.1, 0.13, 0.29]],
-  [3.98, [-0.24, 0.55, -0.04], ease.io],  // wind up beside the head
-  [4.12, [-0.15, 0.5, 0.33], ease.s],     // release
-  [4.32, [-0.08, 0.3, 0.52], ease.out],   // follow through
-  [4.9, [-0.05, 0.12, 0.42]],
-  [5.6, null],                            // -> sill (filled at runtime)
+  [3.35, [-0.1, 0.15, 0.3]],
+  [3.62, [-0.22, 0.42, 0.24], ease.sine],   // up and back in one arc...
+  [3.94, [-0.27, 0.67, 0.03], ease.sine], // ...beside the head, the elbow high
+  [4.0, [-0.265, 0.68, 0.05], ease.sine],
+  [4.12, [-0.18, 0.61, 0.4], ease.s],    // release, the arm long
+  [4.34, [-0.04, 0.36, 0.53], ease.out],   // follow through, across the body
+  [4.62, [0.02, 0.17, 0.46], ease.sine],
+  [5.0, [-0.05, 0.1, 0.4]],
+  [5.65, null],                           // -> sill (filled at runtime)
 ];
 const TRACK_L = [
   [0.0, [0.07, 0.2, 0.3]],
   [1.85, [0.06, 0.21, 0.3]],
   [2.3, [0.13, 0.23, 0.31]],
   [2.8, [0.1, 0.13, 0.29]],
-  [3.4, [0.1, 0.13, 0.29]],
-  [3.95, [0.17, 0.33, 0.42], ease.io],    // reach forward for balance
-  [4.3, [0.19, 0.12, 0.2]],
-  [5.3, null],                            // -> sill
+  [3.4, [0.1, 0.14, 0.3]],
+  [3.95, [0.15, 0.36, 0.45], ease.io],    // reach forward for balance
+  [4.3, [0.24, 0.08, 0.14], ease.io],     // and pull back as the other goes
+  [4.6, [0.25, 0.04, 0.16]],
+  [5.35, null],                           // -> sill
 ];
-const TRACK_TWIST = [[0, 0], [3.4, 0], [3.98, -0.32, ease.io], [4.25, 0.24, ease.out], [5.0, 0]];
-const TRACK_LEAN = [[0, 0.05], [2.6, 0.0], [3.1, -0.04], [3.98, -0.1], [4.25, 0.2, ease.out], [5.0, 0.13]];
+// Which way the fingers point and the palm faces, in chest space: [fingers, palm].
+// (Only the modelled figure turns its hands; the drawn one ignores these.)
+const HOLD_R = [0.5, 0.25, 0.85, 0.9, -0.2, -0.45], HOLD_L = [-0.5, 0.25, 0.85, -0.9, -0.2, -0.45];
+const SILL_R = [0.25, -0.35, 0.95, 0.1, -1, -0.3], SILL_L = [-0.25, -0.35, 0.95, -0.1, -1, -0.3];
+const AIM_R = [
+  [0.35, HOLD_R], [0.95, [0.6, 0.0, 0.8, 0.5, -0.8, -0.2]], [1.25, HOLD_R], [1.85, [0.6, 0.0, 0.8, 0.5, -0.8, -0.2]], [2.3, HOLD_R], [3.35, HOLD_R],
+  [3.94, [0.2, 0.85, 0.35, 0.85, -0.15, 0.4], ease.sine], [4.12, [0.12, 0.35, 0.95, 0.85, -0.4, 0.1], ease.s],
+  [4.34, [0.35, -0.45, 0.85, 0.45, -0.85, -0.35], ease.out], [5.0, SILL_R],
+];
+const AIM_L = [[3.4, HOLD_L], [3.95, [-0.2, 0.3, 0.95, -0.45, -0.85, 0.1], ease.io], [4.4, [-0.1, -0.7, 0.7, -0.9, -0.3, -0.2]], [5.3, SILL_L]];
+const SHAPE_R = [[0, 'pinch'], [0.3, 'crease'], [2.0, 'pinch'], [4.1, 'open'], [4.75, 'relax'], [5.35, 'flat']];
+const SHAPE_L = [[0, 'pinch'], [3.45, 'open'], [4.15, 'relax'], [5.1, 'flat']];
+// The body goes before the arm: hips, then chest, then shoulder, elbow, wrist. The feet:
+// a step back onto the right leg as he winds up, over onto the left as he throws.
+const TRACK_HIPS = [[0, 0], [3.25, 0], [3.8, -0.3, ease.sine], [3.92, -0.28], [4.14, 0.24, ease.s], [4.6, 0.2], [5.4, 0]];
+const TRACK_TWIST = [[0, 0], [0.35, -0.02], [0.95, 0.05], [1.25, -0.02], [1.85, 0.06], [2.3, 0], [3.35, 0], [3.92, -0.46, ease.sine], [3.99, -0.42], [4.24, 0.34, ease.s], [4.6, 0.26], [5.4, 0]];
+const TRACK_LEAN = [[0, 0.05], [2.3, 0.05], [2.9, 0.0], [3.35, -0.02], [3.92, -0.12, ease.sine], [4.26, 0.2, ease.s], [4.7, 0.17], [5.4, 0.13]];
+const TRACK_SWAY = [[3.3, 0], [3.94, 0.08, ease.sine], [4.24, -0.07, ease.s], [5.2, 0]];
+const TRACK_WEIGHT = [[0, 0], [2.2, 0.3], [3.2, 0.2], [3.85, -1, ease.sine], [4.2, 0.95, ease.s], [5.0, 0.6], [5.8, 0.15]];
+const TRACK_STEP = [[3.3, 0], [3.7, 0.2, ease.sine], [4.5, 0.2], [5.2, 0, ease.sine]];
+const TRACK_RISE = [[3.95, 0], [4.24, 0.85, ease.s], [4.6, 0.7], [5.1, 0]];
+const TRACK_BROW = [[2.4, 0], [2.9, 0.3], [3.6, 0.05], [4.05, 0], [4.5, 0.5], [6, 0.35]];
+const TRACK_SMILE = [[1.9, 0], [2.4, 0.15], [3.2, 0.1], [4.2, 0.05], [5.0, 0.55], [6, 0.65]];
 const TRACK_BREATH = [[0, 1], [2.4, 1], [2.7, 2.4], [3.3, 1.6], [3.6, 0.6], [5, 1]];
 const TRACK_WINGS = [[0, 0.18], [1.85, 0.18], [2.3, 1.0]];
+const cue = (track, t) => { let v = track[0][1]; for (const k of track) if (t >= k[0]) v = k[1]; return v; };
 
 /**
  * The title framing, shared with main.js so the launch begins exactly there:
@@ -146,13 +172,13 @@ export function createLaunch(ctx) {
     th.root.updateMatrixWorld(true);
     if (oneHand) {
       th.arms.R.hand.getWorldPosition(_v);
-      _v.addScaledVector(UP, 0.03);
+      _v.addScaledVector(UP, th.modelled ? 0.012 : 0.03);
       // cocked: nose forward and a little up
       _w.copy(A.F).addScaledVector(UP, 0.3).normalize();
     } else {
       th.arms.L.hand.getWorldPosition(_v);
       th.arms.R.hand.getWorldPosition(_w);
-      _v.add(_w).multiplyScalar(0.5).addScaledVector(UP, 0.035);
+      _v.add(_w).multiplyScalar(0.5).addScaledVector(UP, th.modelled ? 0.012 : 0.035);
       _w.copy(A.F).addScaledVector(UP, 0.08).normalize();
     }
     _q.setFromUnitVectors(FWD, _w);
@@ -164,8 +190,10 @@ export function createLaunch(ctx) {
     const r = sampleTrack(tracks.R, time, outR), l = sampleTrack(tracks.L, time, outL);
     th.arms.R.target.fromArray(r);
     th.arms.L.target.fromArray(l);
-    th.pose.twist = sampleTrack(TRACK_TWIST, time);
-    th.pose.lean = sampleTrack(TRACK_LEAN, time);
+    const ahead = time + 0.07; // the body's springs answer a little late: ask early
+    th.pose.twist = sampleTrack(TRACK_TWIST, ahead);
+    th.pose.lean = sampleTrack(TRACK_LEAN, ahead);
+    if (th.modelled) act(th, time, ahead);
     th.pose.breath = sampleTrack(TRACK_BREATH, time);
     th.pose.shrug = Math.sin(segment(time, 2.6, 3.3) * Math.PI) * 0.012;
     // head: at the letter while folding, then out at the city, then follows the plane
@@ -180,6 +208,26 @@ export function createLaunch(ctx) {
     } else {
       th.look.target = p; th.look.weight = 1;
     }
+  }
+
+  /** What only the modelled figure can do: hands, hips, feet, face. */
+  const aim = [0, 0, 0, 0, 0, 0];
+  function act(th, time, ahead) {
+    for (const [A, track, shapes] of [[th.arms.R, AIM_R, SHAPE_R], [th.arms.L, AIM_L, SHAPE_L]]) {
+      sampleTrack(track, time, aim);
+      A.aim.fingers.fromArray(aim).normalize(); A.aim.palm.fromArray(aim, 3).normalize(); A.aim.w = 1;
+      A.shape = cue(shapes, time);
+    }
+    const back = segment(time, 3.4, 3.95) * (1 - segment(time, 4.05, 4.3));
+    th.arms.R.pole.set(-0.45 - back * 0.4, -0.75 + back * 0.5, -0.4 - back * 0.5);   // the elbow comes up and out
+    th.arms.L.pole.set(0.45, -0.75, -0.4);
+    th.pose.hipTurn = sampleTrack(TRACK_HIPS, ahead);
+    th.pose.sway = sampleTrack(TRACK_SWAY, ahead);
+    th.pose.weight = sampleTrack(TRACK_WEIGHT, ahead);
+    th.pose.step = sampleTrack(TRACK_STEP, ahead);
+    th.pose.rise = sampleTrack(TRACK_RISE, ahead);
+    th.pose.brow = sampleTrack(TRACK_BROW, time);
+    th.pose.smile = sampleTrack(TRACK_SMILE, time);
   }
 
   function planeFlight(time) {

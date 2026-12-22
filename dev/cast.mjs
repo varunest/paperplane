@@ -11,7 +11,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2), cols = Number(args.find((a) => a.startsWith('--cols='))?.slice(7) ?? 4);
 const [mod, out, list] = args.filter((a) => !a.startsWith('--'));
 const stills = JSON.parse(list ?? '[{"yaw":30},{"yaw":120},{"yaw":210},{"yaw":300}]');
-const server = await createServer({ root: ROOT, configFile: resolve(ROOT, 'vite.config.js'), server: { port: 5400 + Math.floor(Math.random() * 400), open: false, hmr: false, watch: null }, logLevel: 'error' });
+const server = await createServer({ root: ROOT, configFile: resolve(ROOT, 'vite.config.js'), ...(process.env.VITE_CACHE ? { cacheDir: process.env.VITE_CACHE } : {}), server: { fs: { strict: false }, port: 5400 + Math.floor(Math.random() * 400), open: false, hmr: false, watch: null }, logLevel: 'error' });
 await server.listen();
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 try {

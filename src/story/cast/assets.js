@@ -12,8 +12,16 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 /** Texture files of each figure: key -> [file, is it a colour?]. */
 export const CAST = {
-  thrower: {},
-  cleaner: {},
+  thrower: {
+    skin: ['thrower-skin.webp', true], eyes: ['eyes.webp', true], hair: ['thrower-hair.webp', true], facehair: ['thrower-facehair.webp', true],
+    sweater: ['thrower-sweater.webp', true], sweaterN: ['thrower-sweater-n.webp', false], knit: ['knit.webp', false],
+    jeans: ['thrower-jeans.webp', true], jeansN: ['thrower-jeans-n.webp', false], shoes: ['thrower-shoes.webp', true],
+  },
+  cleaner: {
+    skin: ['cleaner-skin.webp', true], eyes: ['eyes.webp', true], hair: ['cleaner-hair.webp', true], facehair: ['cleaner-facehair.webp', true],
+    clothes: ['cleaner-clothes.webp', true], clothesN: ['cleaner-clothes-n.webp', false], shoes: ['cleaner-shoes.webp', true],
+    cap: ['cleaner-cap.webp', true], capN: ['cleaner-cap-n.webp', false],
+  },
   dog: {},
   pigeon: {},
   robin: {},
