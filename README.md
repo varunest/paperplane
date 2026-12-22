@@ -26,7 +26,7 @@ or textures. The same city is built every time from a fixed seed.
 
 ## Cities
 
-The stamps in the corner of the title screen choose the city; `?city=kyoto` in the address does the same.
+Choose the city from the stamps at the foot of the title screen; `?city=kyoto` in the address does the same.
 
 - **Brownstone**: brick, brownstone and cast iron, with towers downtown.
 - **New York**: a window at 115 m, stepped towers with lit crowns, glass slabs, a great stone bridge and a square of bright signs. One flies among the roofs.
