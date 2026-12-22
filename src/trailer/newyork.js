@@ -93,15 +93,15 @@ export const NY_SHOTS = {
   }),
   // the real game: hand on the stick, HUD on
   nyavenue: (A, dur = bars(1.5)) => play({
-    name: 'nyavenue', dur, p: 0.08,
-    start: { pos: [0, 74, -150], dir: [0, -0.04, -1], speed: 12 },
-    input: (t) => ({ pitch: 0.12, yaw: linKeys([[-1, 0], [0.5, 0], [1.1, -0.55], [1.9, 0.1], [2.6, 0.6], [3.4, 0]], t) }),
+    name: 'nyavenue', dur, p: 0.08, warm: 110, // long enough for the chase camera to settle in
+    start: { pos: [0, 76, -136], dir: [0, -0.04, -1], speed: 12 },
+    input: (t) => ({ pitch: 0.12, yaw: linKeys([[-1, 0], [0.2, 0], [0.7, -1], [1.2, -0.2], [1.7, 1], [2.5, 1], [3.1, -0.6], [3.7, -0.6]], t) }),
     ui: (t) => smooth(seg(t, 0.1, 0.8)),
   }),
   nythermal: (A, dur = bars(1)) => play({
-    name: 'nythermal', dur, p: 0.12,
-    start: { pos: [80, 62, -205], dir: [0, 0, -1], speed: 12 },
-    input: (t) => ({ pitch: linKeys([[-1, 0], [0.6, 0.2], [1.4, 0.8], [4, 0.6]], t), yaw: linKeys([[-1, 0], [1.8, 0], [2.6, 0.5], [3.7, 0.3]], t) }),
+    name: 'nythermal', dur, p: 0.12, warm: 110,
+    start: { pos: [80, 63, -191], dir: [0, 0, -1], speed: 12 },
+    input: (t) => ({ pitch: linKeys([[-1, 0], [0.6, 0.2], [1.4, 0.8], [4, 0.6]], t), yaw: linKeys([[-1, 0], [0.4, 0], [1.0, 0.8], [1.6, 0.2], [2.5, -0.6]], t) }),
     ui: () => 1,
   }),
   // skimming the water tanks
@@ -122,8 +122,8 @@ export const NY_SHOTS = {
     plane: flyPath([[588, 21, -590], [588, 15, -625], [588, 11.5, -667], [588, 11, -696], [588, 13, -725], [588, 24, -775]], { speed: 34, d0: 4, wind: 0.5 }),
     cam: tail({ back: 5.4, up: 0.8, ahead: 18, fov: 60 }),
   }),
-  // it lands on the dog
-  nydog: (A, dur = bars(1)) => vignette({ name: 'nydog', dur, p: 0.06, after: hidePeople, id: 'dog', at: [9.6, 0.15, -95], surface: 'street', approach: [2, 8, -80], from: 1.9 }),
+  // it lands on the dog (down in the shade: open the lens)
+  nydog: (A, dur = bars(1)) => vignette({ name: 'nydog', dur, p: 0.06, after: (engine) => { hidePeople(engine); engine.palette.exposure *= 1.55; }, id: 'dog', at: [9.6, 0.15, -95], surface: 'street', approach: [2, 8, -80], from: 1.35 }),
   // the glass canyon at dusk
   nycanyon: (A, dur = bars(1)) => kin({
     name: 'nycanyon', dur, p: 0.72,
