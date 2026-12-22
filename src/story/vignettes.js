@@ -13,6 +13,9 @@ import {
 import { shotPosition, orbitAt, composeLook, createStepper, runSync } from './framing.js';
 import { planVignette, planVignetteSteps, ignoreFor, SHOTS, FOUNTAIN_GEO, fountainNear, fountainRadius } from './vignetteFrame.js';
 import { worldProbeSteps } from './worldProbe.js';
+import { castAsset } from './cast/assets.js';
+import { createModelBird } from './cast/bird.js';
+import { createPigeonAct, BEATS } from './cast/pigeonAct.js';
 
 /** One ripple, outer radius 1: a soft lit crest, the darker trough behind it, a faint second swell. RGBA vertex colours. */
 function rippleGeo() {
@@ -320,9 +323,14 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
   // ------------------------------------------------------------ pigeon
   function* pigeon(robin = false) {
     yield;
-    const b = yield* createBirdSteps(material, owner, { robin });
+    const cast = robin ? null : castAsset('pigeon');
+    const b = cast ? createModelBird(cast, { soft: material }) : yield* createBirdSteps(material, owner, { robin });
+    if (cast) (owner.people ??= []).push(b);
     yield;
-    group.add(b.root);
+    const stage = new THREE.Group(); // the modelled bird plays a little over life size: he has a whole street to hold
+    if (cast) stage.scale.setScalar(1.2);
+    stage.add(b.root);
+    group.add(stage);
     // a few crumbs he was already working on
     const crumbs = [];
     for (let i = 0; i < 9; i++) {
@@ -341,6 +349,7 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
     aim(...SHOTS.pigeon.focus);
     // off through open air (the plan checked the way out for walls and boughs)
     const flyEnd = new THREE.Vector3(...(plan.flyEnd ?? [3.5, 7.5, -5]));
+    if (cast) return pigeonActing(b, drift, rest, restQ, flyEnd);
     const flyCtrl = new THREE.Vector3(Math.sign(flyEnd.x || 1) * 0.4, 1.2, Math.sign(flyEnd.z || -1) * 0.4);
     const beakW = new THREE.Vector3();
     const flyDir = side.clone().multiplyScalar(flyEnd.x).addScaledVector(toCam, flyEnd.z).setY(0).normalize();
@@ -390,6 +399,34 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
         planeCtl.set(_p, _q, REST_LEN * 0.9);
         if (b.root.visible === false) planeCtl.hide();
       }
+    };
+  }
+
+  /** The modelled pigeon's scene (cast/pigeonAct.js): the letter is his from the moment it lies still. */
+  function pigeonActing(bird, drift, rest, restQ, flyEnd) {
+    const toLocal = group.quaternion.clone().invert(), land = drift.dur;
+    const quat = toLocal.clone().multiply(restQ);
+    // he takes it by the corner of the wing that points at him
+    const k = REST_LEN / 1.05, grip = new THREE.Vector3(0.43 * k, 0.145 * k, 0.26 * k).applyQuaternion(quat).add(rest);
+    const eye = shot.focus.clone().sub(group.position).applyQuaternion(toLocal).add(_v.set(shot.dist * (shot.sideK ?? 0), shot.height, shot.dist));
+    const S = bird.root.parent.scale.x, own = (v) => v.clone().divideScalar(S); // into his (scaled) space
+    const act = createPigeonAct(bird, { to: own(grip).add(_v.set(-0.2, 0, -0.03)).setY(0), land, letter: { rest: own(rest), quat, grip: own(grip) }, flyEnd: own(flyEnd), eye: own(eye) });
+    // a letter that fell from high up lands later: he makes up his mind a little faster
+    const pace = THREE.MathUtils.clamp(BEATS.leap / (3.5 - land), 1, 1.3);
+    let clock = 0;
+    Object.assign(crumple, { k: 0.35, t0: land + (BEATS.take + 0.1) / pace, t1: land + (BEATS.take + 0.4) / pace });
+    return (time, dt, palette) => {
+      const step = dt * (clock > land && clock < act.beats.leap ? pace : 1);
+      clock += step;
+      bird.fill(palette);
+      act.step(clock, step);
+      if (time < land) { const { p, q } = drift.at(time); planeCtl.set(p, q, lenAt(time, land)); }
+      else planeCtl.set(_p.copy(act.letterAt).multiplyScalar(S).applyQuaternion(group.quaternion).add(group.position), _q.copy(group.quaternion).multiply(act.letterQ), REST_LEN);
+      if (clock > act.beats.leap) {
+        lookExtraW = smoother(segment(clock, act.beats.leap + 0.05, act.beats.leap + 1.25)) * 0.5;
+        lookExtra.copy(bird.pose.at).multiplyScalar(S).applyQuaternion(group.quaternion).add(group.position);
+      }
+      if (act.gone) { bird.root.visible = false; planeCtl.hide(); }
     };
   }
 
