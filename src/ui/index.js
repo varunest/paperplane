@@ -176,7 +176,7 @@ export function createUI(root, events) {
       const mark = wordmark();
       title.style.setProperty('--written', reduced() ? '0s' : `${(mark.seconds * 0.6).toFixed(2)}s`);
       title.innerHTML = `<div class="pp-shade"></div><h1 class="pp-name"><span class="pp-sr">Paper Plane</span>${mark.html}</h1>`
-        + `<div class="pp-under"><div class="pp-cta">click to throw</div>`
+        + `<div class="pp-under"><div class="pp-cta">${window.matchMedia?.('(pointer: coarse)').matches ? 'tap' : 'click'} to throw</div>`
         + (bits ? `<div class="pp-best">${delivered ? SEAL : ''}<span>${bits}</span></div>` : '') + `</div>`;
       for (const c of title.querySelectorAll('.pp-glow')) mark.glow(c);
       show(title);

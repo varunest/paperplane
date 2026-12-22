@@ -65,7 +65,7 @@ flight path or `T.winds(x, z)` for nearby wind) help when changing shots.
   swell under the title) at their frames, and a mix curve. `assemble.mjs`
   normalises it to −14 LUFS.
 - `src/trailer/cards.js` draws the title cards as DOM over the canvas, in the
-  game's type (the Snell Roundhand script for "Paper Plane"; the story lines in
+  game's type (its hand-drawn lettering for "Paper Plane"; the story lines in
   Georgia italic, off-white on a soft wide dark glow for >= 4.5:1 contrast; Georgia
   ink on the warm paper of the end card), with per-frame fades.
 

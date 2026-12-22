@@ -1,11 +1,10 @@
 /* DEV ONLY: trailer title cards, in the game's type (src/ui/styles.css):
-   the "Paper Plane" script (--hand), Georgia ink on warm paper. */
+   the "Paper Plane" lettering (src/ui/wordmark.js), Georgia ink on warm paper. */
 .tr-cards {
   --paper: 255, 247, 232;
   --ink: 74, 52, 40;
   --accent: 196, 98, 64;
   --serif: Georgia, "Times New Roman", serif;
-  --hand: "Snell Roundhand", "Bradley Hand", "Segoe Script", cursive;
   font-family: var(--serif);
   -webkit-font-smoothing: antialiased;
 }
@@ -36,10 +35,16 @@
     repeating-linear-gradient(7deg, rgba(120, 90, 60, 0.02) 0 1px, transparent 1px 11px);
 }
 
+/* the lettering is already written when a card shows: fades are set per frame */
+.tr-title .pp-glow, .tr-title .pp-pen, .tr-title .pp-dart { animation: none; }
+.tr-title .pp-pen { stroke-dashoffset: 0; }
+.tr-title .pp-dart { opacity: 1; }
+.tr-title.tr-light .pp-glow { opacity: 1; }
+
 /* ink on paper: the title and the call to action */
 .tr-title h1 {
-  font-family: var(--hand); font-weight: 400; font-size: 190px; line-height: 1; letter-spacing: 0.01em;
-  color: rgb(var(--ink)); transform: translateY(calc(var(--tr-y, 0) - 60px)) rotate(-2deg);
+  --h: 300px; display: flex; font-size: 0;
+  color: rgb(var(--ink)); transform: translateY(calc(var(--tr-y, 0) - 110px)) rotate(-2deg);
 }
 .tr-cta { justify-content: center; padding-top: 360px; }
 .tr-cta .tr-play { font-size: 84px; letter-spacing: 0.06em; color: rgb(var(--ink)); }
@@ -49,14 +54,14 @@
 body[data-aspect="9x16"] .tr-line { padding-bottom: 400px; }
 body[data-aspect="9x16"] .tr-line.tr-high { padding: 300px 0 0; }
 body[data-aspect="9x16"] .tr-line p { font-size: 72px; max-width: 920px; text-wrap: balance; }
-body[data-aspect="9x16"] .tr-title h1 { font-size: 168px; transform: translateY(calc(var(--tr-y, 0) - 160px)) rotate(-2deg); }
+body[data-aspect="9x16"] .tr-title h1 { --h: 250px; transform: translateY(calc(var(--tr-y, 0) - 160px)) rotate(-2deg); }
 body[data-aspect="9x16"] .tr-cta { padding-top: 330px; }
 body[data-aspect="9x16"] .tr-cta .tr-play { font-size: 78px; }
 body[data-aspect="9x16"] .tr-cta .tr-url { font-size: 56px; letter-spacing: 0.08em; }
 
 /* the poster: the title and the call to action straight on the golden footage */
 .tr-title.tr-light { justify-content: flex-start; padding-top: 120px; }
-.tr-title.tr-light h1 { color: #fff7e8; transform: rotate(-2deg); text-shadow: 0 2px 30px rgba(60, 30, 20, 0.55), 0 1px 3px rgba(60, 30, 20, 0.4); }
+.tr-title.tr-light h1 { color: #fff7e8; transform: rotate(-2deg); }
 .tr-cta.tr-light { justify-content: flex-end; padding: 0 0 70px; }
 .tr-cta.tr-light p { color: #fff7e8; text-shadow: 0 1px 14px rgba(60, 30, 20, 0.7), 0 1px 2px rgba(60, 30, 20, 0.5); }
 .tr-cta.tr-light .tr-url { color: #ffe2c2; }
