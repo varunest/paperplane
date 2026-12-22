@@ -22,4 +22,4 @@ body.trailer[data-aspect="9x16"] .pp-map { bottom: 420px; left: 60px; width: 300
 #cards { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
 
 /* the start menu's slip of cities, larger so it reads in a feed */
-body.trailer .pp-cities { zoom: 1.35; }
+body.trailer .pp-slip { zoom: 1.35; }

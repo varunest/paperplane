@@ -3,7 +3,7 @@
 //   paperTile()                 one tileable 320 px swatch of laid-down fibre, lit from the upper left
 //   bakeSheet(cv, w, h, opts)   a whole sheet: cut edge, fibre, folds, warm light falling across it
 //   bakeSeal(cv, size)          a wax seal stamped with the paper plane
-import { hash01 } from './mapCore.js';
+import { hash01 } from './hash.js';
 
 export const LIGHT = [-0.62, -0.78]; // where the light comes from on the page (upper left, like the evening sun)
 const TILE = 320;

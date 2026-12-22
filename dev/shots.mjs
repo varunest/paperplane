@@ -72,7 +72,7 @@ async function shoot(job) {
   await page.addInitScript(initClock);
   const query = new URLSearchParams({ ...(job.start != null ? { start: job.start } : {}), ...(city ? { city } : {}) });
   await page.goto(`${url}?${query}`);
-  await page.waitForFunction(() => window.__game, null, { timeout: 60000 });
+  await page.waitForFunction(() => window.__game, null, { timeout: 60000, polling: 100 });
   // stop drawing; keep simulating
   await page.evaluate((quality) => {
     const a = window.__game.modules.atmosphere;
@@ -87,7 +87,7 @@ async function shoot(job) {
   }, Math.max(1, Math.round(sec * 30)));
   await run(1);
   if (job.start != null || job.launch != null) {
-    await page.mouse.click(W / 2, H / 2);
+    await page.evaluate(() => document.querySelector('.pp-throw').click());
     await page.waitForTimeout(50);
     await page.waitForFunction(() => { window.__step(1000 / 30); return ['launch', 'flight'].includes(window.__game.state.name); }, null, { polling: 30 });
     await run(job.launch ?? (job.vignette ? 1.5 : job.t ?? 2));

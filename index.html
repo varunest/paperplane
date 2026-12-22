@@ -27,12 +27,26 @@
     <style>
       html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #2a1a12; }
       #game { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
+      #poster { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; transition: opacity .7s ease; }
       #ui { position: fixed; inset: 0; pointer-events: none; font-family: Georgia, serif; color: #fff; }
       #ui > * { pointer-events: auto; }
     </style>
   </head>
   <body>
     <canvas id="game"></canvas>
+    <!-- A still of the opening view, up at once while the city is built behind it (src/ui/poster.js).
+         The same rule as src/cities/index.js: ?city=, then the last choice, then the first. -->
+    <script>
+      (function () {
+        var ids = ['brownstone', 'newyork', 'kyoto'], q = new URLSearchParams(location.search), id = q.get('city');
+        if (q.has('start')) return;
+        if (ids.indexOf(id) < 0) { try { id = localStorage.getItem('paperplane.city.v1'); } catch (e) { /* storage blocked */ } }
+        if (ids.indexOf(id) < 0) id = ids[0];
+        var img = new Image();
+        img.id = 'poster'; img.alt = ''; img.fetchPriority = 'high'; img.src = '/start/' + id + '.webp';
+        document.getElementById('game').after(img);
+      })();
+    </script>
     <noscript>
       <main style="position:fixed;inset:0;display:grid;place-content:center;padding:2rem;font-family:Georgia,serif;color:#fff;text-align:center">
         <h1>Paper Plane</h1>
@@ -41,6 +55,6 @@
       </main>
     </noscript>
     <div id="ui"></div>
-    <script type="module" src="/src/main.js"></script>
+    <script type="module" src="/src/boot.js"></script>
   </body>
 </html>

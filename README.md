@@ -26,7 +26,8 @@ or textures. The same city is built every time from a fixed seed.
 
 ## Cities
 
-Choose the city from the stamps at the foot of the title screen; `?city=kyoto` in the address does the same.
+Choose the city from the stamps on the letter on the start screen; `?city=kyoto` in the address does the same.
+The start screen comes up before the city is built, over a still of its opening view (`public/start/<id>.webp`). A new city, or a changed opening view, needs a new still: `node dev/shots.mjs out '{"name":"x","t":0.1}' --city=<id> --size=2000x900`, saved as webp; also list a new city in `index.html`.
 
 - **Brownstone**: brick, brownstone and cast iron, with towers downtown.
 - **New York**: a window at 115 m, stepped towers with lit crowns, glass slabs, a great stone bridge and a square of bright signs. One flies among the roofs.
