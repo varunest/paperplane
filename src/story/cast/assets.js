@@ -23,8 +23,8 @@ export const CAST = {
     cap: ['cleaner-cap.webp', true], capN: ['cleaner-cap-n.webp', false],
   },
   dog: {},
-  pigeon: {},
-  robin: {},
+  pigeon: { body: ['pigeon-body.webp', true], bodyN: ['pigeon-body-n.webp', false], feather: ['pigeon-feather.webp', true], featherN: ['pigeon-feather-n.webp', false] },
+  robin: { body: ['robin-body.webp', true], bodyN: ['robin-body-n.webp', false], feather: ['robin-feather.webp', true], featherN: ['robin-feather-n.webp', false] },
 };
 
 const ready = new Map(), pending = new Map();

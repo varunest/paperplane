@@ -55,7 +55,6 @@ const flight = createFlight(scene, camera, world, events);
 const atmosphere = createAtmosphere(renderer, scene, camera);
 // he is in the first picture: wait for him, but not for long (then the simpler figure stands in)
 await Promise.race([throwerHere, new Promise((r) => setTimeout(r, 4000))]);
-preloadCast('cleaner');
 const story = createStory(scene, camera, world, flight, events);
 const ui = createUI(uiRoot, events);
 const audio = createAudio(events);

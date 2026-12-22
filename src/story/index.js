@@ -96,8 +96,10 @@ export function createStory(scene, camera, world, flight, events = null) {
   //   frame, hidden until whole), long before the approach to her plaza, and
   //   rebuilt the same way for the next run after a delivery.
   launch.ensureThrower();
-  // the modelled cast of the endings: fetched once the first frames are out of the way
-  if (typeof window !== 'undefined') (window.requestIdleCallback ?? ((f) => setTimeout(f, 1500)))(() => preloadCast('dog'), { timeout: 4000 });
+  // the modelled cast of the endings: their files come once the first frames are out of the way
+  if (typeof document !== 'undefined') {
+    (globalThis.requestIdleCallback ?? ((f) => setTimeout(f, 1500)))(() => ['dog', 'pigeon', 'cleaner', 'robin'].forEach(preloadCast), { timeout: 4000 });
+  }
   let herBuild = null, herBuildStats = null;
   const buildHer = () => { herBuild = createStepper(createHerSceneSteps(ctx)); };
   buildHer();
