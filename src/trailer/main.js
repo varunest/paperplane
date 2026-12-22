@@ -15,6 +15,7 @@ import { createWorld } from '../world/index.js';
 import { createFlight } from '../flight/index.js';
 import { createAtmosphere } from '../atmosphere/index.js';
 import { createStory } from '../story/index.js';
+import { preloadCast } from '../story/cast/assets.js';
 import { createUI } from '../ui/index.js';
 import { projectToPath } from '../core/path.js';
 import { buildTimeline } from './shots.js';
@@ -40,6 +41,8 @@ const flight = createFlight(scene, camera, world, events);
 const atmosphere = createAtmosphere(renderer, scene, camera);
 atmosphere.debug.applyQuality(2);
 atmosphere.holdQuality(1e9); // never auto-drop quality in an offline render
+// the modelled figures are here before anyone is filmed
+await Promise.all(['thrower', 'dog', 'pigeon', 'cleaner', 'robin'].map(preloadCast));
 const story = createStory(scene, camera, world, flight, events);
 const uiRoot = document.getElementById('ui');
 const ui = createUI(uiRoot, events);
@@ -77,7 +80,7 @@ function settleWorld(s, focus, extra = 6) {
   }
 }
 
-function renderStep(dt, st) {
+function renderStep(dt, st, draw = true) {
   renderer.info.reset();
   engine.palette = paletteAt(st.p ?? 0);
   const focus = st.focus ?? camera.position;
@@ -87,7 +90,7 @@ function renderStep(dt, st) {
   story.update(dt, engine.palette);
   st.afterStory?.(dt);
   atmosphere.update(engine.palette, st.atmoFocus ?? focusV, dt);
-  atmosphere.render(dt);
+  if (draw) atmosphere.render(dt);
 }
 
 let timeline = null;
@@ -95,7 +98,7 @@ let cur = { index: -1, shot: null, local: -1 };
 
 function setup({ aspect = '16x9' } = {}) {
   engine.aspect = aspect;
-  document.body.dataset.aspect = aspect;
+  document.body.dataset.aspect = aspect === 'newyork' ? '16x9' : aspect;
   resize();
   timeline = buildTimeline(engine, aspect);
   cur = { index: -1, shot: null, local: -1 };
@@ -107,7 +110,7 @@ function setup({ aspect = '16x9' } = {}) {
 }
 
 /** Render global frame i. */
-function frame(i) {
+function frame(i, { quick = false } = {}) {
   const { shots } = timeline;
   let k = shots.findIndex((s) => i >= s.start && i < s.start + s.frames);
   if (k < 0) k = shots.length - 1;
@@ -121,13 +124,13 @@ function frame(i) {
     const warm = shot.warm ?? 30;
     for (let w = 0; w < warm; w++) {
       const st = shot.frame(engine, -(warm - w) * DT, DT, true);
-      renderStep(DT, st);
+      renderStep(DT, st, !quick);
       window.__clock.advance(1000 / FPS);
     }
     while (cur.local + 1 < local) {
       cur.local++;
       const st = shot.frame(engine, cur.local * DT, DT, true);
-      renderStep(DT, st);
+      renderStep(DT, st, !quick || cur.local > local - 3);
       window.__clock.advance(1000 / FPS);
     }
   }
@@ -139,6 +142,9 @@ function frame(i) {
   window.__clock.advance(1000 / FPS);
   return { shot: shot.name, local, calls: renderer.info.render.calls };
 }
+
+/** Global frame i for a look: what leads up to it is simulated but not drawn. */
+const still = (i) => frame(i, { quick: true });
 
 /** One still for layout scouting. */
 function scout({ pos, look, p = 0, fov = 60, focus = null, s = null, frames = 4 }) {
@@ -156,6 +162,24 @@ function scout({ pos, look, p = 0, fov = 60, focus = null, s = null, frames = 4 
     window.__clock.advance(1000 / FPS);
   }
   return { calls: renderer.info.render.calls, s: sv };
+}
+
+/** Debug: where a scripted shot's plane or camera would pass through something solid (no rendering). */
+function clearance(name, aspect = engine.aspect, every = 3) {
+  const shot = buildTimeline(engine, aspect).shots.find((s) => s.name === name);
+  shot.begin?.(engine);
+  const hits = [];
+  for (let i = -(shot.warm ?? 30); i < shot.frames; i++) {
+    const st = shot.frame(engine, i * DT, DT, true);
+    if (i < 0 || i % every) continue;
+    settleWorld(st.s ?? 0, st.focus ?? camera.position, 2);
+    st.afterStory?.(DT);
+    for (const [who, o, r] of [['plane', flight.plane, 0.6], ['camera', camera, 0.5]]) {
+      const c = world.collide(o.position, r);
+      if (c) hits.push(`${who} ${(i * DT).toFixed(2)}s ${o.position.toArray().map((n) => n.toFixed(1))} ${c.kind ?? ''} ${c.tag ?? ''}`);
+    }
+  }
+  return hits;
 }
 
 /** Debug: wind sources within r of (x, z) (streams the world there first). */
@@ -198,4 +222,4 @@ async function audio(aspect = '16x9') {
   return wavBase64(out);
 }
 
-window.__trailer = { setup, frame, scout, winds, sim, audio, engine, ready: true };
+window.__trailer = { setup, frame, still, scout, winds, sim, clearance, audio, engine, ready: true };

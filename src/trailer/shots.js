@@ -2,6 +2,7 @@
 // framing. buildTimeline(engine, aspect) => {frames, shots[], cards[]}.
 import * as THREE from 'three';
 import { play, kin, launch, vignette, follow, flyPath, keys, linKeys, seg, smooth, V } from './rig.js';
+import { NY_SHOTS, NY_CUT } from './newyork.js';
 
 const FPS = 60;
 
@@ -161,10 +162,12 @@ const S = {
       focus: [0, 20, -60],
     });
   },
+  ...NY_SHOTS,
 };
 
 // ------------------------------------------------------------------ cuts
 const CUTS = {
+  newyork: NY_CUT,
   '16x9': {
     shots: ['hook', 'fold', 'throw', ['glide', 3.0], ['thermal', 3.2], ['turn', 3.4], 'river', 'oldtown', 'fountain', 'tram', 'pigeon', 'ducks', 'bluehour', 'her', 'approach', ['end', 5.2]],
     cards: (at) => [

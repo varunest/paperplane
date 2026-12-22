@@ -3,9 +3,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { ROOT } from './lib.mjs';
+import { ROOT, FFMPEG as FF } from './lib.mjs';
 
-const FF = '/opt/homebrew/bin/ffmpeg';
 const cut = process.argv[2] ?? '16x9';
 const dir = resolve(ROOT, 'trailer/frames', cut);
 const out = resolve(ROOT, 'trailer/out');

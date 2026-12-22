@@ -13,9 +13,8 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, existsSync, writeFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { startServer, openPage, ROOT, SIZES } from './lib.mjs';
+import { startServer, openPage, ROOT, SIZES, FFMPEG } from './lib.mjs';
 
-const FFMPEG = '/opt/homebrew/bin/ffmpeg';
 const args = process.argv.slice(2);
 const cut = args[0] ?? '16x9';
 const opt = (k, d = null) => { const i = args.indexOf(k); return i >= 0 ? (args[i + 1] ?? true) : d; };
