@@ -2,11 +2,13 @@
 // chooseVignette is pure (tested). The builders make small props at the
 // landing spot only for the vignette's lifetime and dispose them afterwards.
 import * as THREE from 'three';
+import { castAsset } from './cast/assets.js';
+import { createModelDog, letterCues } from './cast/dog.js';
 import { captions } from '../content/captions.js';
 import { directCleaner } from './cast/cleanerScene.js';
 import {
   createBirdSteps, createDogSteps, createDuckSteps, createCleanerSteps, makeSoftMaterial, tintSoftMaterial,
-  ell, limb, lathe, torus, box, cyl, makeMesh, merge, detail, D,
+  ell, limb, lathe, torus, box, cyl, makeMesh, merge, detail, paintFn, strand, D,
 } from './characters.js';
 import {
   smoother, easeInOutSine, easeInOutCubic, easeOutCubic, segment, bezier3, sampleTrack,
@@ -64,6 +66,7 @@ export function chooseVignette(surface, rand = Math.random) {
 // ------------------------------------------------------------------ runtime
 const UP = new THREE.Vector3(0, 1, 0);
 const FWD = new THREE.Vector3(0, 0, -1);
+const FILL = 0.95;         // the soft fill on a sleeping dog, against the sky's own colour
 const REST_LEN = 0.34;     // the letter's size (m) once it's a prop
 export const VIGNETTE_RESOLVE = 3.8;
 
@@ -259,7 +262,9 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
 
   // ------------------------------------------------------------ dog
   function* dog() {
-    const d = yield* createDogSteps(material, owner);
+    const asset = castAsset('dog');
+    if (asset) return yield* modelDog(asset);
+    const d = yield* createDogSteps(material, owner); // (his model did not load)
     yield;
     d.root.position.set(-0.12, 0, -0.05);
     d.root.rotation.y = 0.18;
@@ -316,6 +321,98 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
         planeCtl.set(_p.applyQuaternion(group.quaternion).add(group.position), restQ, REST_LEN);
       }
     };
+  }
+
+  /** The terrier: asleep, chin on his paws, until a letter comes down on his back. */
+  function* modelDog(asset) {
+    const d = createModelDog(asset, { soft: material });
+    owner.people = [d];
+    d.root.position.set(-0.10, 0.014, -0.02);
+    d.root.rotation.y = 0.16;
+    d.root.scale.setScalar(1.04);
+    yield;
+    group.add(makeMesh(dogsCorner(), material, owner));
+    group.add(d.root);
+    yield;
+    // the letter rides on the anchor on his back: find where that is, asleep
+    group.updateMatrixWorld(true);
+    d.update(0, 0, letterCues(0, 1e3));
+    const settle = new THREE.Quaternion().setFromUnitVectors(UP, new THREE.Vector3(-0.10, 1, 0.20).normalize());
+    const ride = flatQuat(new THREE.Vector3(1, 0, 0.45)).premultiply(settle);
+    const at = new THREE.Vector3(), restQ = new THREE.Quaternion(), still = new THREE.Quaternion();
+    const seat = () => {
+      d.root.updateMatrixWorld(true);
+      d.letterAnchor.getWorldPosition(at);
+      d.letterAnchor.getWorldQuaternion(restQ).multiply(ride);
+    };
+    seat();
+    still.copy(restQ);
+    const drift = makeDriftL(startPlane, at.clone(), still, side, dur(1.3));
+    drift.captureStart(startQuat);
+    Object.assign(crumple, { k: 0.3, t0: drift.dur - 0.05, t1: drift.dur + 0.6 });
+    aim(...SHOTS.dog.focus);
+    const dusk = new THREE.Color();
+    return (time, dt, palette) => {
+      // he lies in the street's shade with the bright sky behind him: a soft fill from
+      // the camera's side, the colour of that sky, so his face reads (he and his things only)
+      if (palette?.hemiSky) material.userData.key.add(dusk.copy(palette.hemiSky).lerp(palette.sunColor ?? palette.hemiSky, 0.15).multiplyScalar(FILL));
+      d.update(time, dt, letterCues(time, drift.dur));
+      seat();
+      if (time < drift.dur) { const { p, q } = drift.at(time); planeCtl.set(p, q, lenAt(time, drift.dur)); } else {
+        // it touches, gives, and lies still but for his breath
+        const k = time - drift.dur;
+        _p.copy(at).addScaledVector(UP, 0.010 * Math.sin(k * 15) * Math.exp(-k * 6));
+        planeCtl.set(_p, restQ, REST_LEN);
+      }
+    };
+  }
+
+  /** His spot: a coir mat with a woven border, an enamel bowl of water, a well-loved ball. */
+  function dogsCorner() {
+    const parts = [];
+    // the mat, its long edges and corners a little curled by use
+    const mat = new THREE.PlaneGeometry(1.08, 0.62, 80, 46).rotateX(-Math.PI / 2);
+    const p = mat.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i) / 0.54, z = p.getZ(i) / 0.31;
+      p.setY(i, 0.012 + 0.012 * Math.max(0, x * x * x * x + z ** 6 * 0.4 - 0.75) + 0.0012 * Math.sin(x * 9 + z * 4));
+    }
+    mat.computeVertexNormals();
+    mat.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3), 3));
+    parts.push(detail(paintFn(mat, (x, y, z, c) => {
+      c.set(0x75654c);
+      const e = Math.max(Math.abs(x) - 0.46, Math.abs(z) - 0.23);
+      if (e > 0 && e < 0.028) c.set(0x54342f);                                   // the border
+      else if (e > -0.022 && e < -0.012) c.multiplyScalar(0.6);
+      const worn = Math.exp(-((x / 0.3) ** 2) - ((z / 0.16) ** 2));
+      // the shade he keeps under himself: trunk, forelegs, hind feet
+      const lie = Math.max(Math.exp(-(((x + 0.16) / 0.27) ** 4) - ((z / 0.15) ** 4)), 0.8 * Math.exp(-(((x - 0.14) / 0.20) ** 4) - ((z / 0.125) ** 4)));
+      c.multiplyScalar(1 - 0.62 * lie);
+      c.multiplyScalar((0.9 + 0.1 * Math.sin(x * 160) * Math.sin(z * 150)) * (1 + 0.14 * worn));
+    }), D.WEAVE, 1, 15, 9));
+    parts.push(box([1.06, 0.007, 0.60], 0x4a3c2c, [0, 0.0045, 0]));
+    for (let i = 0; i < 44; i++) {                                               // the fringe at its ends
+      const z = -0.30 + i * 0.01395, w = Math.sin(i * 12.9) * 0.5;
+      for (const s of [-1, 1]) parts.push(strand([[s * 0.535, 0.016, z], [s * 0.552, 0.010, z + w * 0.004], [s * (0.572 + w * 0.006), 0.004, z + w * 0.012]], 0x9a8a6c, { w: [0.005, 0.004], th: [0.004, 0.002], seg: 3, radial: 4 }));
+    }
+    for (const g of parts) g.translate(-0.02, 0, -0.01);
+    // the bowl: cream enamel, a blue rim chipped by years of eager drinking
+    const B = [0.40, 0, -0.42];
+    parts.push(lathe([[0, 0.004], [0.058, 0.004], [0.066, 0], [0.074, 0.006], [0.088, 0.040], [0.0925, 0.0465]], 0xe9e2d2, { pos: B, seg: 40 }));
+    parts.push(torus(0.0925, 0.0032, 0x2f4d70, { pos: [B[0], 0.0475, B[2]], rot: [Math.PI / 2, 0, 0], tseg: 44 }));
+    parts.push(lathe([[0.0895, 0.0465], [0.084, 0.034], [0.080, 0.028]], 0xddd5c4, { pos: B, seg: 40 }));
+    parts.push(cyl(0.083, 0.083, 0.001, 0x51616a, { pos: [B[0], 0.033, B[2]], seg: 40 }));
+    // the ball: felt gone grey-green, its seam a single curve
+    const C = [0.56, 0.0325, 0.06], seam = [];
+    const ball = detail(ell([0.0325, 0.0325, 0.0325], 0x9ba04a, C, null, 28), D.FUR, 0.9, 5, 4);
+    parts.push(paintFn(ball, (x, y, z, c) => c.multiplyScalar(0.82 + 0.2 * Math.sin(x * 210 + 1) * Math.sin(y * 170 + z * 130))));
+    for (let i = 0; i <= 40; i++) {
+      const a = (i / 40) * Math.PI * 2, k = 0.44 * Math.sin(2 * a);
+      const v = new THREE.Vector3(Math.cos(a) * Math.cos(k), Math.sin(k) * 1.6, Math.sin(a) * Math.cos(k)).normalize().multiplyScalar(0.0325).applyEuler(new THREE.Euler(0.7, 0.5, 0.3));
+      seam.push([C[0] + v.x, C[1] + v.y, C[2] + v.z]);
+    }
+    parts.push(strand(seam, 0xd8d3bf, { w: [0.0032, 0.0032], th: [0.0014, 0.0014], seg: 80, radial: 5, up: (q) => new THREE.Vector3(q.x - C[0], q.y - C[1], q.z - C[2]) }));
+    return parts;
   }
 
   // ------------------------------------------------------------ pigeon

@@ -18,6 +18,7 @@ import { createLaunch } from './launch.js';
 import { chooseVignette, playVignetteScene, VIGNETTE_IDS } from './vignettes.js';
 import { createHerScene, createHerSceneSteps } from './delivery.js';
 import { createStepper } from './framing.js';
+import { preloadCast } from './cast/assets.js';
 
 export { chooseVignette } from './vignettes.js';
 
@@ -95,6 +96,8 @@ export function createStory(scene, camera, world, flight, events = null) {
   //   frame, hidden until whole), long before the approach to her plaza, and
   //   rebuilt the same way for the next run after a delivery.
   launch.ensureThrower();
+  // the modelled cast of the endings: fetched once the first frames are out of the way
+  if (typeof window !== 'undefined') (window.requestIdleCallback ?? ((f) => setTimeout(f, 1500)))(() => preloadCast('dog'), { timeout: 4000 });
   let herBuild = null, herBuildStats = null;
   const buildHer = () => { herBuild = createStepper(createHerSceneSteps(ctx)); };
   buildHer();
