@@ -23,7 +23,7 @@ import {
 } from 'three';
 import { pathPoint } from '../core/path.js';
 import { generateTile, blockLayout, inRect } from './tiles.js';
-import { collideChunks, nearTag, roofAt, addColliders } from './chunks.js';
+import { collideChunks, nearTag, roofAt, topUnder, addColliders } from './chunks.js';
 import { RIVER, BRIDGE, deckHeight } from './districts.js';
 import { TILE_X, TILE_Z, Z0, PX, tileRect, blockOf } from './grid.js';
 import { createMaterials } from './materials.js';
@@ -435,6 +435,12 @@ export function createWorld(scene) {
     groundHeight(x, z) {
       ground(x, z);
       return gh;
+    },
+
+    /** What something falling at pos would land on: a roof, a ledge, the street (up to `step` m above pos). */
+    floorAt(pos, step = 0) {
+      ground(pos.x, pos.z);
+      return Math.max(gh, topUnder(loaded, pos, step));
     },
 
     surfaceAt(pos) {

@@ -364,6 +364,26 @@ export function nearTag(chunks, pos, dist, tags) {
 }
 
 /**
+ * Height of the highest solid box top under pos (at most `step` above it), or
+ * -Infinity. Unlike a collide hit, nothing beside the point can hide it.
+ */
+export function topUnder(chunks, pos, step = 0) {
+  let best = -Infinity;
+  for (const chunk of chunks) {
+    const b = chunk.bounds;
+    if (!b || pos.x < b.minX || pos.x > b.maxX || pos.z < b.minZ || pos.z > b.maxZ) continue;
+    const list = chunk.grid.get(cellKey(Math.floor(pos.x / CELL), Math.floor(pos.z / CELL)));
+    if (!list) continue;
+    for (const c of list) {
+      if (c.shape !== 'box' || c.kind !== 'solid' || c.y1 > pos.y + step || c.y1 <= best) continue;
+      const dx = pos.x - c.cx, dz = pos.z - c.cz;
+      if (Math.abs(dx * c.ax + dz * c.az) <= c.ha && Math.abs(-dx * c.az + dz * c.ax) <= c.hb) best = c.y1;
+    }
+  }
+  return best;
+}
+
+/**
  * The box top the point is resting on (or hovering just above): pos inside a
  * box footprint (plus margin) with pos.y between y1 - below and y1 + above.
  * The highest such top under the point wins, so a low roof beside a tower is

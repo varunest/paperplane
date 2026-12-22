@@ -15,6 +15,7 @@ import {
 } from './cameraPaths.js';
 import { shotPosition, orbitAt, composeLook, createStepper, runSync } from './framing.js';
 import { planVignette, planVignetteSteps, ignoreFor, SHOTS, FOUNTAIN_GEO, fountainNear, fountainRadius } from './vignetteFrame.js';
+import { createFallCamera } from './fall.js';
 import { worldProbeSteps } from './worldProbe.js';
 import { castAsset } from './cast/assets.js';
 import { createModelBird } from './cast/bird.js';
@@ -86,23 +87,33 @@ function flatQuat(dir, out = new THREE.Quaternion(), roll = 0) {
 /**
  * Falling-leaf drift from `from` to `to`: a quadratic arc (it hops up first if
  * it starts below the target) with a decaying sway and flutter, ending flat.
+ * live(t, p, q), when given, is the letter still finishing its fall: the drift
+ * then eases out of that motion instead of starting from a standstill, and only
+ * hops as far as it has to go.
  */
-function makeDrift(from, to, restQuat, side, dur, lift = 0.45) {
-  const ctrl = from.clone().lerp(to, 0.5);
-  ctrl.y = Math.max(from.y, to.y) + lift;
+function makeDrift(from, to, restQuat, side, dur, lift = 0.45, live = null) {
+  const start = from.clone(), ctrl = new THREE.Vector3();
   const startQuat = new THREE.Quaternion();
   const p = new THREE.Vector3(), q = new THREE.Quaternion(), tmp = new THREE.Quaternion();
+  const gap = Math.hypot(to.x - from.x, to.z - from.z), up = Math.max(0, to.y - from.y);
+  const hop = live ? lift * Math.max(smoother(segment(gap, 0.4, 1.4)), smoother(segment(up, 0.02, 0.3)) * 0.7) : lift;
+  const flutter = live ? 0.35 : 1;
   return {
     dur,
     captureStart(quat) { startQuat.copy(quat); },
     at(t) {
+      if (live) live(t, start, startQuat);
       const u = segment(t, 0, dur);
-      const e = easeInOutSine(u);
-      bezier3(from, ctrl, to, e, p);
-      const fade = 1 - u;
-      p.addScaledVector(side, Math.sin(u * Math.PI * 2.2) * 0.35 * fade * Math.min(1, from.distanceTo(to) / 2));
+      const e = live ? smoother(u) : easeInOutSine(u);
+      ctrl.copy(start).lerp(to, 0.5);
+      ctrl.y = live ? ctrl.y + Math.abs(to.y - from.y) / 2 + hop : Math.max(start.y, to.y) + hop;
+      bezier3(start, ctrl, to, e, p);
+      // up first, then across: over whatever it is about to lie on, not through it
+      if (live && up > 0.1) p.y = start.y + (to.y - start.y) * smoother(u * 1.9) + hop * 4 * e * (1 - e) * 0.5;
+      const fade = live ? 16 * u * u * (1 - u) * (1 - u) : 1 - u;
+      p.addScaledVector(side, Math.sin(u * Math.PI * 2.2) * 0.35 * flutter * fade * Math.min(1, from.distanceTo(to) / 2));
       q.slerpQuaternions(startQuat, restQuat, smoother(u));
-      tmp.setFromAxisAngle(FWD, Math.sin(u * Math.PI * 3) * 0.55 * fade);
+      tmp.setFromAxisAngle(FWD, Math.sin(u * Math.PI * 3) * 0.55 * flutter * fade);
       q.multiply(tmp);
       return { p, q, u };
     },
@@ -119,12 +130,18 @@ function makeDrift(from, to, restQuat, side, dur, lift = 0.45) {
  * flight left it and turns gently to the letter; then the scene is built and
  * the camera moves into its shot (or, if the way there is blocked, dips to the
  * haze and cuts). opts.sync plans in the first update (tests).
+ *
+ * opts.fall (fall.js) is the letter still on its way: landing is then where it will
+ * lie. It keeps moving, the camera with it, while the scene is planned; the scene's
+ * clock starts below zero and reaches 0 as the letter settles, so nothing ever waits
+ * for anything else. opts.velocity: the speed the camera was flying at.
  */
 export function playVignetteScene(ctx, id, landing, surface, contactNormal = null, opts = {}) {
   const { camera, world, director, planeCtl } = ctx;
-  const { budgetMs = 1.5, sync = false } = opts;
+  const { budgetMs = 1.5, sync = false, fall = null, velocity = null } = opts;
   const L = landing.clone();
-  const from = camera.position.clone();
+  const follow = fall ? createFallCamera(camera, fall, velocity ?? new THREE.Vector3(), world) : null;
+  const from = follow ? follow.endPos.clone() : camera.position.clone(); // where the move into the shot starts
   const prefer = from.clone().sub(L).setY(0);
   let resolve;
   const done = new Promise((r) => { resolve = r; });
@@ -157,7 +174,7 @@ export function playVignetteScene(ctx, id, landing, surface, contactNormal = nul
     Object.assign(stats, { planFrames: stepper.frames, planWorstMs: stepper.worstMs, planWorstStepMs: stepper.worstStepMs, planMs: stepper.totalMs });
     stepper.worstMs = 0; stepper.worstStepMs = 0;
     try {
-      return yield* buildVignetteSceneSteps(ctx, id, p, L, settle, reg);
+      return yield* buildVignetteSceneSteps(ctx, id, p, L, settle, reg, fall, () => fallT);
     } catch (e) {
       // a builder failed: it cleaned up after itself; the promise still settles once
       console.warn('[story] vignette scene failed:', e);
@@ -169,17 +186,31 @@ export function playVignetteScene(ctx, id, landing, surface, contactNormal = nul
   director.capture(Math.max(2, from.distanceTo(L)));
   planeCtl.take();
   let hold = 0;
+  let fallT = -1; // s since the contact; the first update shows the contact itself
+  const _fp = new THREE.Vector3(), _fq = new THREE.Quaternion();
 
   function update(dt, palette) {
     if (disposed) return;
+    if (fall) {
+      fallT = fallT < 0 ? 0 : fallT + dt;
+      follow.update(dt);
+      director.track(follow.pos, follow.look, follow.roll);
+    }
     if (!built) {
       hold += dt;
       stepper.step(sync ? Infinity : budgetMs);
       Object.assign(stats, { frames: stepper.frames, buildWorstMs: stepper.worstMs, buildWorstStepMs: stepper.worstStepMs, totalMs: stepper.totalMs });
-      if (director.mine) director.blend(L, L, 0, 0.55 * smoother(Math.min(1, hold / 1.1)));
+      if (fall) {
+        director.track(follow.pos, follow.look, follow.roll); // (building the scene took its own capture)
+        fall.sample(fallT, _fp, _fq);
+        planeCtl.set(_fp, _fq);
+        planeCtl.crumple?.(impactCrumple(fall, fallT));
+        if (director.mine) director.blend(L, L, 0);
+      } else if (director.mine) director.blend(L, L, 0, 0.55 * smoother(Math.min(1, hold / 1.1)));
       if (!stepper.done) return;
       built = stepper.value ?? null;
       if (!built) { disposed = true; settle(); return; }
+      if (fall) return; // its first frame is the next one: this one has been posed
     }
     built.update(dt, palette);
   }
@@ -201,13 +232,18 @@ export function playVignetteScene(ctx, id, landing, surface, contactNormal = nul
   };
 }
 
+/** The nose gives when it meets a wall (0..1), hardly at all on a slide. */
+const impactCrumple = (fall, t) => (fall.wall ? 0.22 : 0.08) * smoother(segment(t, 0, 0.14));
+/** The scene takes the letter over this long (s) before it settles; sooner when it has to lift onto something. */
+const TAKE_OVER = 0.55, TAKE_OVER_UP = 1.05;
+
 /**
  * Builds the planned scene a piece at a time (a generator: the props and
  * people are made over a few frames, hidden until done), then returns its
  * {update, dispose, focus}. reg.dispose is set at once, so a scene dropped
  * half-built is cleaned up too. settle() resolves the vignette (once).
  */
-function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
+function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg, fall = null, fallTime = null) {
   const { scene, camera, director, planeCtl } = ctx;
   reg.dispose = () => dispose();
   const owner = { geos: [] };
@@ -238,11 +274,15 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
   const shot = { focus: plan.focus.clone(), ...plan.shot };
   /** Point the camera at a spot in the scene's frame (the plan chose dist, height, side and orbit room). */
   const aim = (x, y, z) => shot.focus.copy(local(x, y, z));
-  const startPlane = planeCtl.plane.position.clone();
+  const startPlane = fall ? fall.rest.clone() : planeCtl.plane.position.clone();
   const startQuat = planeCtl.plane.quaternion.clone();
   // the letter's drift hops as high as the plan found clear
-  const makeDriftL = (a, b, q, sd, d) => makeDrift(a, b, q, sd, d, plan.driftLift ?? 0.45);
-  let t = 0;
+  let takeOver = TAKE_OVER;
+  const makeDriftL = (a, b, q, sd, d) => {
+    if (b.y - a.y > 0.1) takeOver = TAKE_OVER_UP;
+    return makeDrift(a, b, q, sd, d, plan.driftLift ?? 0.45, fall ? (_, p, q2) => fall.sample(fallTime(), p, q2) : null);
+  };
+  let t = 0, clockSet = false;
   let disposed = false;
   const lookExtra = new THREE.Vector3();
   let lookExtraW = 0;
@@ -495,9 +535,11 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
       else {
         b.root.updateMatrixWorld(true);
         b.beakTip.getWorldPosition(beakW);
-        _q.copy(restQ).slerp(carriedQ, smoother(segment(time, 2.6, 2.9)));
-        _p.copy(beakW).addScaledVector(UP, -0.05);
-        planeCtl.set(_p, _q, REST_LEN * 0.9);
+        // picked up, not snapped up: it comes off the ground with the beak
+        const grab = smoother(segment(time, 2.6, 2.95));
+        _q.copy(restQ).slerp(carriedQ, smoother(segment(time, 2.65, 3.4)));
+        _p.copy(beakW).addScaledVector(UP, -0.05).lerp(restW, 1 - grab);
+        planeCtl.set(_p, _q, REST_LEN * (1 - 0.1 * grab));
         if (b.root.visible === false) planeCtl.hide();
       }
     };
@@ -1549,10 +1591,13 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
   function update(dt, palette) {
     if (disposed) return;
     t += dt;
+    // still falling: the scene is there, its clock runs up to 0 as the letter settles
+    if (fall && !clockSet) { clockSet = true; t = Math.min(0, fallTime() - (fall.settle - takeOver)); }
     tintSoftMaterial(material, palette, { rim: 0.25, fill: 0.06 });
     if (stoneMat) tintSoftMaterial(stoneMat, palette, { rim: 0.03, fill: 0.06, key: 0.03 });
     vg(t, dt, palette);
-    planeCtl.crumple?.(crumple.k * smoother(segment(t, crumple.t0, crumple.t1)));
+    const creased = smoother(segment(t, crumple.t0, crumple.t1));
+    planeCtl.crumple?.(fall ? THREE.MathUtils.lerp(impactCrumple(fall, fallTime()), crumple.k, creased) : crumple.k * creased);
     // camera: ease from wherever the chase left it to the framed shot, then a
     // slow orbit that eases to a stop before anything could come between
     shotPosition(shot.focus, toCam, shot, camGoal, orbitAt(t, shot.sweep));
