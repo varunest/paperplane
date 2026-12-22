@@ -17,7 +17,6 @@ import { shotPosition, orbitAt, composeLook, createStepper, runSync } from './fr
 import { planVignette, planVignetteSteps, ignoreFor, SHOTS, FOUNTAIN_GEO, fountainNear, fountainRadius } from './vignetteFrame.js';
 import { createFallCamera } from './fall.js';
 import { worldProbeSteps } from './worldProbe.js';
-import { castAsset } from './cast/assets.js';
 import { createModelBird } from './cast/bird.js';
 import { createPigeonAct, BEATS } from './cast/pigeonAct.js';
 import { createRobinAct } from './cast/robinAct.js';
