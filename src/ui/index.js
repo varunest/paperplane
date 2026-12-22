@@ -1,8 +1,7 @@
 // Paper Plane UI (Task 7). DOM only, no draw calls.
 // Interface (Task 2 contract, ui/index.js):
 //   createUI(root, events) => {
-//     showTitle({best, delivered, cities, city, onCity}) => Promise<void>, // resolves on click;
-//       cities [{id, name, line, stamp}]: postage stamps to choose from, onCity(id) when one is picked
+//     showTitle({best, delivered, cities, city, onCity}) => Promise<void>, // resolves on the throw (title.js)
 //     showHint(text), setDistance(m, remainingToHer),
 //     showEndCard({distance, best, remaining, caption}) => Promise<'again'>,
 //     showNote({text}) => Promise<'again'|'keep'>,
@@ -18,40 +17,21 @@ import './styles.css';
 import { loadMuted, saveMuted } from './storage.js';
 import { progressOf, easeToward, pixelPos, barVisible } from './progress.js';
 import { createPaperMap } from './map.js';
-import { layoutHand, handHeight, drawHand } from './hand.js';
-import { wordmark } from './wordmark.js';
+import { handHeight } from './hand.js';
+import { ratio, reduced, fmt, handOn, said } from './ink.js';
+import { createTitle } from './title.js';
 import { paperTile, bakeSheet, bakeSeal } from './paper.js';
 
 const HER_AT = 2000;                       // m, mirrors core/config HER_DISTANCE
 const TICKS = [500, 900, 1250, 1700];     // district boundaries
 
-const fmt = (m) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.max(0, Math.round(m))} m`);
-const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
-// an envelope closed with wax: "delivered"
-const SEAL = '<svg class="pp-seal" viewBox="0 0 30 22" role="img" aria-label="delivered"><path d="M1.6 2.2 28.3 1.6 28.7 20.2 1.3 20.6Z" fill="#f6ead2"/>'
-  + '<path d="M1.6 2.2 28.3 1.6 15.4 12.6Z" fill="#fffaf0"/><path d="M1.3 20.6 11.9 10 M28.7 20.2 18.4 9.8" stroke="#a98a68" stroke-width=".6" fill="none"/>'
-  + '<path d="M1.6 2.2 15.4 12.6 28.3 1.6" stroke="#8d6d4e" stroke-width=".8" fill="none" stroke-linejoin="round"/>'
-  + '<path d="M15.2 8.6c2 0 3.6 1.2 3.5 3.2s-1.3 3.5-3.4 3.5-3.7-1.3-3.6-3.4 1.5-3.3 3.5-3.3Z" fill="#a33a29"/><path d="M12.9 11.2c.3-1 1.2-1.6 2.3-1.6" stroke="#e08d74" stroke-width=".6" fill="none" stroke-linecap="round"/></svg>';
 const SPEAKER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
   + '<path d="M3.8 9.9c1 .1 2.2.1 3.3-.1 1.5-1 3-2.3 4.5-3.9.3 4 .3 8.2 0 12.2-1.5-1.5-3-2.8-4.5-3.8-1.1-.2-2.3-.2-3.3-.1-.2-1.4-.2-2.9 0-4.3Z"/>'
   + '<path class="wave" d="M15 9.3c1.3 1.6 1.3 3.8 0 5.4M17.7 6.9c2.6 3 2.6 7.2 0 10.2"/><path class="x" d="M15.3 9.5l4.9 5.2M20.1 9.4l-4.7 5.3"/></svg>';
-const INK = { full: [44, 28, 24], pale: [102, 72, 56], nib: 1.32, font: 'Georgia, serif' };
 const WRITE_AT = 1900;                    // ms: the sheet has unfolded; the pen starts
 const WORD_MS = 125;                      // ms a word takes to write
 
-/** The cities as postage stamps on a slip of paper at the foot of the title, clear of where one clicks to throw; the one being flown is postmarked. */
-function stampRow(cities, city) {
-  return '<div class="pp-cities" role="group" aria-labelledby="pp-cities-h"><div class="pp-cities-h" id="pp-cities-h">Choose your city</div><div class="pp-cities-row">' + cities.map((c) => {
-    const here = c.id === city;
-    return `<button type="button" class="pp-stamp${here ? ' is-here' : ''}" data-city="${esc(c.id)}" aria-pressed="${here}" title="${esc(c.line)}">`
-      + `<span class="pp-stamp-paper"><svg viewBox="0 0 40 48" aria-hidden="true">${c.stamp}</svg>`
-      + (here ? '<svg class="pp-postmark" viewBox="0 0 60 40" aria-hidden="true" fill="none" stroke="currentColor"><circle cx="20" cy="20" r="14.500" stroke-width="1.5"/><circle cx="20" cy="20" r="9.500" stroke-width=".9"/><path d="M34 12c5-3 8 3 13 0s7 1 10 0M35 20c5-3 8 3 13 0s6 1 9 0M34 28c5-3 8 3 13 0s7 1 10 0" stroke-width="1.3"/></svg>' : '')
-      + `</span><span class="pp-stamp-name">${esc(c.name)}</span><span class="pp-stamp-here">${here ? 'flying here' : '&nbsp;'}</span></button>`;
-  }).join('') + '</div></div>';
-}
-
-export function createUI(root, events) {
+export function createUI(root, events, { title = createTitle(root) } = {}) {
   root.classList.add('pp');
 
   const layer = (cls, html = '') => {
@@ -64,7 +44,6 @@ export function createUI(root, events) {
   const show = (n) => { void n.offsetWidth; n.classList.add('is-on'); };
   const hide = (n) => n.classList.remove('is-on');
 
-  const title = layer('pp-title');
   const hint = layer('pp-hint');
   const hud = layer('pp-hud', '<div class="pp-dist"></div>');
   const PLANE = '<svg viewBox="0 0 26 16" aria-hidden="true"><path d="M1 6.6 25 1 9.8 9.8Z" fill="#fffaf0"/><path d="M9.8 9.8 25 1 16.6 13.8 12.2 10.7Z" fill="#efe0c6"/><path d="M9.8 9.8 25 1 12.2 10.7 10.3 14.6Z" fill="#a98a68"/></svg>';
@@ -145,27 +124,11 @@ export function createUI(root, events) {
   const button = (v, label) => `<button class="pp-btn" type="button" data-v="${v}">${label}</button>`;
 
   // ---- paper and ink ----
-  const ratio = () => Math.min(2, window.devicePixelRatio || 1);
-  const reduced = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   let finishNote = null;  // completes the letter at once (while it is being written)
   let refit = null;       // re-bakes the paper surface on show after a resize
   let noteRaf = 0;
   let refitTimer = 0;
   window.addEventListener('resize', () => { clearTimeout(refitTimer); refitTimer = setTimeout(() => refit?.(), 160); });
-
-  // the real words, for reading and for screen readers; the ink itself is a picture of them
-  const said = (text) => String(text).trim().split(/\n\s*\n/).map((p) => `<p class="pp-sr">${esc(p.replace(/\s*\n\s*/g, ' '))}</p>`).join('');
-
-  /** Lay `text` out in the hand on a canvas `width` css px wide. => {L, draw(from, to)} */
-  function handOn(cv, text, width, opts) {
-    const L = layoutHand(text, { ...opts, width });
-    const d = ratio();
-    cv.width = Math.ceil(width * d); cv.height = Math.ceil(L.height * d);
-    cv.style.height = `${L.height}px`;
-    const g = cv.getContext('2d');
-    g.setTransform(d, 0, 0, d, 0, 0);
-    return { L, draw: (from, to) => drawHand(g, L, from, to, INK) };
-  }
 
   // the seal is pressed once, when first needed
   let sealUrl = '';
@@ -182,44 +145,9 @@ export function createUI(root, events) {
   return {
     map,
 
-    showTitle({ best = 0, delivered = false, cities = [], city = null, onCity = null } = {}) {
+    showTitle(opts) {
       hide(hud); hide(prog); hide(hint);
-      const bits = [best > 0 ? `best ${fmt(best)}` : '', delivered ? 'delivered' : ''].filter(Boolean).join(' · ');
-      const mark = wordmark();
-      title.style.setProperty('--written', reduced() ? '0s' : `${(mark.seconds * 0.6).toFixed(2)}s`);
-      title.innerHTML = `<div class="pp-shade"></div><h1 class="pp-name"><span class="pp-sr">Paper Plane</span>${mark.html}</h1>`
-        + `<div class="pp-under"><div class="pp-cta">${window.matchMedia?.('(pointer: coarse)').matches ? 'tap' : 'click'} to throw${cities.length > 1 ? ` over ${esc(cities.find((c) => c.id === city)?.name ?? 'the city')}` : ''}</div>`
-        + (bits ? `<div class="pp-best">${delivered ? SEAL : ''}<span>${bits}</span></div>` : '') + `</div>`
-        + (cities.length > 1 ? stampRow(cities, city) : '');
-      for (const b of title.querySelectorAll('.pp-stamp')) {
-        b.addEventListener('click', () => { if (b.dataset.city !== city) onCity?.(b.dataset.city); });
-      }
-      for (const c of title.querySelectorAll('.pp-glow')) mark.glow(c);
-      show(title);
-      return new Promise((resolve) => {
-        const detach = () => {
-          window.removeEventListener('pointerdown', onDown);
-          window.removeEventListener('keydown', onDown);
-        };
-        const onDown = (e) => {
-          if (e.target?.closest?.('.pp-mute, .pp-cities')) return;
-          // keyboard: Space or Enter throws (not while a button has focus)
-          if (e.type === 'keydown' && (e.repeat || (e.key !== ' ' && e.key !== 'Enter') || e.target?.closest?.('button'))) return;
-          if (e.type === 'keydown') e.preventDefault();
-          detach();
-          cancels.title = null;
-          hide(title);
-          resolve();
-        };
-        // defer so the click (or key) that dismissed a previous card does not also start a run
-        let live = true;
-        setTimeout(() => {
-          if (!live) return;
-          window.addEventListener('pointerdown', onDown);
-          window.addEventListener('keydown', onDown);
-        }, 0);
-        arm('title', () => { live = false; detach(); });
-      });
+      return title.show(opts);
     },
 
     showHint(text) {
@@ -351,7 +279,8 @@ export function createUI(root, events) {
       finishNote = null; refit = null;
       // detach pending listeners so an abandoned promise can never resolve later
       for (const k of Object.keys(cancels)) { cancels[k]?.(); cancels[k] = null; }
-      for (const n of [title, hint, hud, prog, card, note]) hide(n);
+      title.hide();
+      for (const n of [hint, hud, prog, card, note]) hide(n);
       map.hide();
     },
   };

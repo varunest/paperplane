@@ -1,4 +1,4 @@
-// Paper Plane: entry point. Owns the renderer, the frame loop and the state
+// Paper Plane: the game, loaded by boot.js behind the start screen. Owns the renderer, the frame loop and the state
 // machine; every subsystem is created and driven from the wiring section below.
 // Dev query: ?start=<meters> skips the launch and begins flight at that s.
 import * as THREE from 'three';
@@ -7,7 +7,8 @@ import { paletteAt, progressFromDistance } from './core/palette.js';
 import { rngFor, pick } from './core/rng.js';
 import events from './core/events.js';
 import { nextState, initialState } from './game/state.js';
-import { CITIES, CITY, cityUrl, keepCity } from './cities/index.js';
+import { CITIES, CITY } from './cities/index.js';
+import { flyTo, isHopping, landed } from './cities/hop.js';
 import { captions } from './content/captions.js';
 import { letters } from './content/letters.js';
 import { loadProgress, saveRun } from './ui/storage.js';
@@ -18,6 +19,8 @@ import { createAtmosphere } from './atmosphere/index.js';
 import { createStory } from './story/index.js';
 import { preloadCast } from './story/cast/assets.js';
 import { createUI } from './ui/index.js';
+import { startTitle } from './ui/title.js';
+import { liftPoster } from './ui/poster.js';
 import { createAudio } from './audio/index.js';
 import { titleShot } from './story/launch.js';
 import { streetPose, safeStreetHeight } from './game/restart.js';
@@ -51,13 +54,20 @@ const runRand = rngFor('run', Date.now()); // per-run randomness (captions, lett
 // ---------------------------------------------------------------- wiring
 const throwerHere = preloadCast('thrower'); // on its way while the city is built
 const input = createInput(canvas);
+// the start screen is already up: let it answer a click between the long steps
+const breathe = () => new Promise((r) => setTimeout(r));
+await breathe();
 const world = createWorld(scene);
+await breathe();
 const flight = createFlight(scene, camera, world, events);
+await breathe();
 const atmosphere = createAtmosphere(renderer, scene, camera);
+await breathe();
 // he is in the first picture: wait for him, but not for long (then the simpler figure stands in)
 await Promise.race([throwerHere, new Promise((r) => setTimeout(r, 4000))]);
 const story = createStory(scene, camera, world, flight, events);
-const ui = createUI(uiRoot, events);
+await breathe();
+const ui = createUI(uiRoot, events, { title: startTitle(uiRoot) });
 const audio = createAudio(events);
 
 // ---------------------------------------------------------------- game state
@@ -76,11 +86,9 @@ const telemetry = createTelemetry({
   source: trafficSource({ referrer: document.referrer, search: location.search, hostname: location.hostname }),
 });
 // choosing a city loads the page again: that is still the same visit
-let cityHop = false;
-try { cityHop = sessionStorage.getItem('paperplane.hop') === '1'; sessionStorage.removeItem('paperplane.hop'); } catch { /* storage blocked */ }
-if (!cityHop) telemetry.track('visit');
+if (!landed()) telemetry.track('visit');
 let leftOnce = false;
-const onLeave = () => { if (!leftOnce) { leftOnce = true; telemetry.track('leave', { kind: state?.name ?? '' }); } };
+const onLeave = () => { if (!leftOnce && !isHopping()) { leftOnce = true; telemetry.track('leave', { kind: state?.name ?? '' }); } };
 addEventListener('pagehide', onLeave);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') onLeave(); else leftOnce = false; });
 let launchedThisSession = false;
@@ -172,24 +180,18 @@ const toTitle = guarded('toTitle', async () => {
   viewS = devStart ?? 0;
   placeTitleCamera();
   atmosphere.setHerTarget(world.herAnchor().benchPos); // her glow on the horizon again
-  ui.hideAll();
   if (veiled) {
+    ui.hideAll();
     await afterFrames(3); // the rebuild frame renders under the veil
     ui.veil(false);
+  } else {
+    await afterFrames(2); // the real view is drawn: the still over it can go
+    if (!isHopping()) liftPoster();
   }
   telemetry.track('title');
   await ui.showTitle({ ...progress, cities: CITIES, city: CITY.id, onCity: flyTo });
   startRun();
 });
-
-/** Another city: remember it, fade to paper and load the page again in it (src/cities/index.js). */
-async function flyTo(id) {
-  keepCity(id);
-  leftOnce = true; // not a goodbye
-  try { sessionStorage.setItem('paperplane.hop', '1'); } catch { /* storage blocked */ }
-  await ui.veil(true);
-  window.location.assign(cityUrl(id));
-}
 
 const startRun = guarded('startRun', async () => {
   if (!go('click')) return;
@@ -309,6 +311,7 @@ function armLaunchSkip() {
 const unlockAudio = () => audio.unlock();
 window.addEventListener('pointerdown', unlockAudio, { once: true, capture: true });
 window.addEventListener('keydown', unlockAudio, { once: true, capture: true });
+if (navigator.userActivation?.hasBeenActive) unlockAudio(); // already clicked while the city was being built
 
 // ---------------------------------------------------------------- frame loop
 let lastTime = null; // ms; THREE.Clock is deprecated in r187, so time the loop directly

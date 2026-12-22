@@ -69,7 +69,7 @@ export const NY_SHOTS = {
       engine.flight.setCameraMode('free');
       const a = engine.world.apartmentAnchor();
       NY_WINDOW.windowPos = a.windowPos; NY_WINDOW.facing = a.facing;
-      engine.ui.showTitle({ cities: CITIES, city: CITY.id });
+      engine.ui.showTitle({ cities: CITIES, city: CITY.id, writing: true });
     },
   }),
   nyfold: (A, dur = bars(1)) => launch({
