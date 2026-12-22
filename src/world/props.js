@@ -19,6 +19,8 @@ import { buildTree, hedge, plant, BLOOMS } from './flora.js';
 import { blockLayout } from './tiles.js';
 import { blockOf, gridCell, zStreetX, xStreetZ, PX, PZ } from './grid.js';
 import { ROAD, SETT } from './ground.js';
+import { CITY } from '../cities/index.js';
+import { HOOKS } from '../cities/hooks.js';
 
 const IRON = lin(0x2f2c2c);
 const LEAF = [0x6f9450, 0x82a457, 0x9cb862, 0x638a48, 0x8fae5a, 0xa8c46c].map(lin);
@@ -214,6 +216,7 @@ export function tree(P, t, lod = 1, opts) {
 
 // ------------------------------------------------------------------ lamps
 function lamp(P, L, pools) {
+  if (HOOKS.lamp) { HOOKS.lamp(L, P, pools); return; }
   // streetProps.js draws the lamp (moulded base, fluted shaft, lantern or swan-neck arm)
   buildStreetProp('lamp', {
     x: L.x, y: 0, z: L.z, rotY: Math.atan2(L.dx ?? 0, L.dz ?? 1), variant: 0,
@@ -231,6 +234,7 @@ function sagPoint(l, t) {
 }
 
 function stringLights(P, l) {
+  if (HOOKS.strings) { HOOKS.strings(l, P); return; }
   const r = mulberry32((l.seed ?? 7) + 3);
   const n = 10;
   P.color(lin(0x2a2624));
@@ -521,7 +525,7 @@ function onRoad(p) {
   const mid = isX
     ? { x: (Math.floor(p.x / PX) + 0.5) * PX, z: xStreetZ(c.j) }
     : { x: zStreetX(c.i), z: xStreetZ(0) - (Math.floor((xStreetZ(0) - p.z) / PZ) + 0.5) * PZ };
-  const setts = districtIdAt(Math.max(0, projectToPath(mid).s)) === 'oldtown';
+  const setts = CITY.setts || districtIdAt(Math.max(0, projectToPath(mid).s)) === 'oldtown';
   return { ...p, opts: { setts, axis: isX ? AXIS.X : AXIS.Z, color: setts ? SETT : ROAD } };
 }
 
@@ -588,6 +592,7 @@ export function* buildPropsSteps(chunk, P, C, W, pools) {
     P.surf(0);
   }
   yield;
+  for (const e of list(chunk.extras)) { HOOKS.extra?.(e, P, C, pools, 0); if ((work += 1.5) >= STEP) { work = 0; yield; } }
   // street props from the layout ({kind, x, y, z, rotY, variant}); unknown kinds and bad entries are skipped
   const sp = list(chunk.streetProps);
   work = 0;

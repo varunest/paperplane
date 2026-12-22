@@ -7,6 +7,7 @@ import { paletteAt, progressFromDistance } from './core/palette.js';
 import { rngFor, pick } from './core/rng.js';
 import events from './core/events.js';
 import { nextState, initialState } from './game/state.js';
+import { CITIES, CITY, cityUrl, keepCity } from './cities/index.js';
 import { captions } from './content/captions.js';
 import { letters } from './content/letters.js';
 import { loadProgress, saveRun } from './ui/storage.js';
@@ -70,7 +71,10 @@ const telemetry = createTelemetry({
   mobile: matchMedia('(pointer: coarse)').matches,
   source: trafficSource({ referrer: document.referrer, search: location.search, hostname: location.hostname }),
 });
-telemetry.track('visit');
+// choosing a city loads the page again: that is still the same visit
+let cityHop = false;
+try { cityHop = sessionStorage.getItem('paperplane.hop') === '1'; sessionStorage.removeItem('paperplane.hop'); } catch { /* storage blocked */ }
+if (!cityHop) telemetry.track('visit');
 let leftOnce = false;
 const onLeave = () => { if (!leftOnce) { leftOnce = true; telemetry.track('leave', { kind: state?.name ?? '' }); } };
 addEventListener('pagehide', onLeave);
@@ -170,9 +174,18 @@ const toTitle = guarded('toTitle', async () => {
     ui.veil(false);
   }
   telemetry.track('title');
-  await ui.showTitle(progress);
+  await ui.showTitle({ ...progress, cities: CITIES, city: CITY.id, onCity: flyTo });
   startRun();
 });
+
+/** Another city: remember it, fade to paper and load the page again in it (src/cities/index.js). */
+async function flyTo(id) {
+  keepCity(id);
+  leftOnce = true; // not a goodbye
+  try { sessionStorage.setItem('paperplane.hop', '1'); } catch { /* storage blocked */ }
+  await ui.veil(true);
+  window.location.assign(cityUrl(id));
+}
 
 const startRun = guarded('startRun', async () => {
   if (!go('click')) return;

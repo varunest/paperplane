@@ -8,6 +8,7 @@
 //        (p: palette progress 0..1; the world streams around `focus` ?? look)
 //   '{"name":"w","launch":2.5}'                           the launch cinematic, 2.5 s in
 //   "quality":0|1|2 renders at that quality tier
+//   --city=kyoto flies over that city (src/cities)
 //   --dpr=2 a retina screen; --jobs=3 pages at a time; CHROMIUM=/path/to/chrome to use another browser
 //   add "seq":4,"every":0.25 for several stills over time (name-0, name-1, ...)
 // The page clock is stepped by hand (1/30 s a frame) and only the stills are rendered,
@@ -39,6 +40,7 @@ const SHOTS = {
 const args = process.argv.slice(2);
 const opt = (k, d) => args.find((a) => a.startsWith(`--${k}=`))?.split('=')[1] ?? d;
 const [outDir, ...names] = args.filter((a) => !a.startsWith('--'));
+const city = opt('city', ''); // which city (src/cities), else the first
 const [W, H] = opt('size', '1280x720').split('x').map(Number);
 mkdirSync(outDir, { recursive: true });
 const jobs = (names.length ? names : Object.keys(SHOTS)).map((n) => (n.startsWith('{') ? JSON.parse(n) : { name: n, ...SHOTS[n] }));
@@ -64,7 +66,8 @@ async function shoot(job) {
   page.on('console', (m) => { if ((m.type() === 'error' || m.type() === 'warning') && !m.text().includes('GPU stall')) console.log(`[${job.name}]`, m.text().slice(0, 1500)); });
   page.on('pageerror', (e) => console.log(`[${job.name}] pageerror`, e.message));
   await page.addInitScript(initClock);
-  await page.goto(url + (job.start != null ? `?start=${job.start}` : ''));
+  const query = new URLSearchParams({ ...(job.start != null ? { start: job.start } : {}), ...(city ? { city } : {}) });
+  await page.goto(`${url}?${query}`);
   await page.waitForFunction(() => window.__game, null, { timeout: 60000 });
   // stop drawing; keep simulating
   await page.evaluate((quality) => {

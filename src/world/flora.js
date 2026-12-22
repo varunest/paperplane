@@ -27,6 +27,7 @@ const PAL = {
   cherry: { leaf: [[0.7, 0.55, 0.53], [0.74, 0.62, 0.59], [0.66, 0.47, 0.47]], bark: lin(0x6a5b55), kind: 4, wood: 23 },
   poplar: { leaf: [[0.064, 0.1, 0.036], [0.076, 0.112, 0.042], [0.055, 0.086, 0.034]], bark: lin(0x8a8478), kind: 5, wood: 24 },
   conifer: { leaf: [[0.053, 0.082, 0.042], [0.062, 0.094, 0.045], [0.046, 0.072, 0.042]], bark: lin(0x64544a), kind: 6, wood: 24 },
+  pine: { leaf: [[0.05, 0.088, 0.036], [0.064, 0.104, 0.04], [0.042, 0.074, 0.034]], bark: lin(0x6e5444), kind: 6, wood: 24 },
 };
 const WARM = lin(0xffb070);
 const BLADE = [0.5, 0, 9]; // leaf light, no cut: blades, petals, small leaves
@@ -40,6 +41,7 @@ export function speciesOf(t) {
     case 'blossom': return 'cherry';
     case 'tall': return q < 34 ? 'conifer' : 'poplar';
     case 'wide': return 'wide';
+    case 'pine': return 'pine';
     default: return q < 55 ? 'plane' : 'linden';
   }
 }
@@ -429,6 +431,46 @@ function conifer(P, t, pal, r, K, q) {
 }
 
 /**
+ * A garden pine: a leaning, bent trunk and flat pads of needles, one above the other,
+ * as gardeners train them. q as in broadleaf().
+ */
+function gardenPine(P, t, pal, r, K, q) {
+  const x = t.x, y = t.y ?? 0, z = t.z, H = t.h, R = t.r;
+  const r0 = 0.1 + R * 0.045, a0 = r() * 6.28, bend = R * (0.25 + 0.25 * r());
+  const val = 0.85 + 0.35 * r();
+  const own = (c, v) => [c[0] * v * val, c[1] * v * val, c[2] * v * val];
+  // the trunk swings out one way, then back
+  const stem = (f) => { const w = Math.sin(f * Math.PI * 1.35) * bend; return [x + Math.cos(a0) * w, y + H * 0.93 * f, z + Math.sin(a0) * w]; };
+  P.s = [0, a0];
+  P.color(pal.bark);
+  const fs = q === 2 ? [0, 0.45, 1] : [0, 0.12, 0.3, 0.5, 0.7, 0.86, 1];
+  bark(P, fs.map((f) => (f ? stem(f) : [x, y - 0.06, z])), fs.map((f) => r0 * (1.5 - 1.3 * f)), q === 2 ? 4 : 7, fs.map((f) => K * f * f), pal.wood);
+  const n = q === 2 ? 5 : 7;
+  for (let i = 0; i < n; i++) {
+    const f = i / (n - 1), s = stem(0.42 + 0.58 * f), a = a0 + i * 2.4 + 0.5 * r();
+    const out = i === n - 1 ? 0 : R * (0.78 - 0.45 * f) * (0.85 + 0.3 * r());
+    const c = [s[0] + Math.cos(a) * out, s[1] + 0.15, s[2] + Math.sin(a) * out], pr = R * (0.56 - 0.16 * f), ph = pr * 0.34;
+    const sway = K * (0.3 + 0.7 * f);
+    if (out && q < 2) { P.L = null; P.color(pal.bark); bark(P, [[s[0], s[1] - 0.3, s[2]], [(s[0] + c[0]) / 2, s[1] - 0.12, (s[2] + c[2]) / 2], [c[0], c[1] - 0.05, c[2]]], [r0 * 0.5, r0 * 0.36, r0 * 0.15], 5, [sway * 0.5, sway * 0.7, sway], pal.wood); }
+    // the pad's dark inside
+    P.L = [0, 0, 16]; P.color(own(pal.leaf[2], 0.62)); P.swayK = sway;
+    P.clump(c[0], c[1] + ph * 0.3, c[2], pr * 0.86, ph * 0.72, pr * 0.86, q === 0 ? 1 : 0, 0.16, (t.seed + i * 17) >>> 0, null, null);
+    P.L = null; P.swayK = 0;
+    const m = q === 2 ? 5 : q === 1 ? 11 : 18;
+    for (let k = 0; k < m; k++) {
+      const b = k * GOLDEN + r() * 0.3, d = Math.sqrt((k + 0.4) / m), ca = Math.cos(b), sa = Math.sin(b), el = 0.95 - 0.95 * d + 0.15 * r();
+      const L = pr * (q === 2 ? 0.95 : 0.62) * (0.8 + 0.4 * r()), v = 0.75 + 0.4 * r();
+      const from = [c[0] + ca * pr * d * 0.55, c[1] + ph * (1 - d * d) * 0.6, c[2] + sa * pr * d * 0.55];
+      const roll = (r() - 0.5) * 1.2;
+      P.s = [0, b + i];
+      sprayCard(P, from, [ca * Math.cos(el), Math.sin(el), sa * Math.cos(el)], L, L * (q === 2 ? 0.55 : 0.42), [-sa * roll, 1, ca * roll],
+        (p) => norm([(p[0] - c[0]) / pr * 0.7, 0.9, (p[2] - c[2]) / pr * 0.7]), pal.kind, own(pal.leaf[k % 3], v * 0.7), own(pal.leaf[k % 3], v * 1.45), sway, sway + K * 0.15, k % 2 ? 1 : -1);
+    }
+  }
+  P.swayK = 0; P.L = null;
+}
+
+/**
  * A layout tree ({x, y, z, h, r, kind, seed, plaza?}) into P at a detail level
  * (0 near, 1 mid). Records a 'blossoms' anchor for blossom trees. opts.lite (near
  * only): a lighter crown (fewer, larger sprays) for tiles dense with trees (the park).
@@ -444,6 +486,7 @@ export function buildTree(P, t, lod = 0, opts = {}) {
   // plaza trees are lit warm from below by the string lights
   P.emit(t.plaza ? shade(mixRGB(WARM, pal.leaf[0], 0.6), 0.012) : null, 1);
   if (sp === 'conifer') conifer(P, t, pal, r, K, q);
+  else if (sp === 'pine') gardenPine(P, t, pal, r, K * 0.5, q);
   else broadleaf(P, t, sp, pal, r, K, q);
   P.emit(null);
   const y = t.y ?? 0;

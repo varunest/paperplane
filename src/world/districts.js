@@ -10,6 +10,7 @@
 import { HER_DISTANCE } from '../core/config.js';
 import { rngFor, pick } from '../core/rng.js';
 import { pathFrame, projectToPath } from '../core/path.js';
+import { CITY } from '../cities/index.js';
 
 // The river runs along world X, centred on the X-street j = 6 (z = -696), and
 // crosses the guide on its -Z run near s = 1141. Every Z-street bridges it.
@@ -105,6 +106,9 @@ export const DISTRICTS = {
     updrafts: [1, 1], updraftTop: [24, 30], skybridge: 0, crossGaps: false,
   },
 };
+
+// the city in play states only what differs
+for (const [id, o] of Object.entries(CITY.districts ?? {})) Object.assign(DISTRICTS[id], o);
 
 const NIGHT_MIX = ['residential', 'oldtown', 'downtown', 'cafe', 'park', 'residential', 'cafe'];
 const NIGHT_START = PLAZA.s1;

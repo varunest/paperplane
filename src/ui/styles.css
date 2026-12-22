@@ -59,6 +59,28 @@
 .pp-cta { font-style: italic; font-size: clamp(18px, 1.75vw, 24px); letter-spacing: .02em; animation: pp-breathe 5.2s ease-in-out infinite; }
 .pp-best { margin-top: 1.5vh; font-size: clamp(14px, 1.15vw, 16px); letter-spacing: .02em; display: inline-flex; align-items: center; gap: 10px; }
 .pp-seal { width: 27px; height: 20px; flex: none; transform: rotate(-4deg); }
+.pp-cities { margin-top: 2.6vh; display: flex; flex-wrap: wrap; gap: 14px 20px; pointer-events: auto; }
+.pp-stamp {
+  appearance: none; border: 0; background: none; padding: 4px; margin: -4px; cursor: pointer; font: inherit; color: rgb(var(--cream)); text-shadow: inherit;
+  display: flex; flex-direction: column; align-items: center; gap: 7px; min-width: 64px;
+}
+.pp-stamp-paper {
+  position: relative; display: block; width: 52px; height: 61px; padding: 5px; box-sizing: border-box; transform: rotate(-1.6deg);
+  filter: drop-shadow(0 2px 3px rgba(var(--umber), .5)); transition: transform .45s ease, opacity .45s ease; opacity: .8;
+}
+.pp-stamp:nth-child(even) .pp-stamp-paper { transform: rotate(1.8deg); }
+.pp-stamp-paper::before { /* the perforated edge */
+  content: ""; position: absolute; inset: 0; background: #fbf2de;
+  --holes: radial-gradient(circle at 50% 50%, transparent 1.6px, #000 1.9px) -2.6px -2.54px / 5.2px 5.083px;
+  -webkit-mask: var(--holes); mask: var(--holes);
+}
+.pp-stamp-paper > svg:first-child { position: relative; display: block; width: 42px; height: 51px; background: #fbf2de; box-shadow: 0 0 0 2px #fbf2de; }
+.pp-postmark { position: absolute; width: 56px; height: 38px; right: -21px; bottom: -9px; color: rgba(44, 28, 24, .78); transform: rotate(-14deg); }
+.pp-stamp-name { font-size: 15px; letter-spacing: .02em; }
+.pp-stamp:hover .pp-stamp-paper, .pp-stamp:focus-visible .pp-stamp-paper { transform: translateY(-3px); opacity: 1; }
+.pp-stamp.is-here { cursor: default; }
+.pp-stamp.is-here .pp-stamp-paper { opacity: 1; }
+.pp-stamp:focus-visible { outline: 1.5px solid rgba(var(--cream), .9); outline-offset: 3px; border-radius: 3px; }
 @keyframes pp-breathe { 0%, 100% { opacity: .72; } 50% { opacity: 1; } }
 /* tall windows: the two words stand one over the other */
 @media (max-aspect-ratio: 4/5) {
@@ -223,6 +245,8 @@
 .pp-map canvas { display: block; width: 100%; height: 100%; opacity: 0.35; transition: opacity 120ms linear; }
 .pp-hint { z-index: 2; }
 @media (max-height: 520px) {
+  .pp-cities { margin-top: 1.4vh; }
+  .pp-stamp { flex-direction: row; }
   .pp-map { width: clamp(100px, 27vh, 130px); }
   .pp-title { padding-top: 7vh; }
   .pp-leaf { padding: 20px 34px 10px; }
@@ -236,4 +260,5 @@
   .pp-cta, .pp-glow, .pp-dart, .pp-pen, .pp-under, .pp-leaf, .pp-panel, .pp-panel i, .pp-cast, .pp-wax { animation: none !important; }
   .pp-glow, .pp-dart, .pp-under { opacity: 1; }
   .pp-pen { stroke-dashoffset: 0; }
+  .pp-stamp-paper { transition: none; }
 }

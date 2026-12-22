@@ -15,6 +15,8 @@ import { pathFrame, pathPoint } from '../core/path.js';
 import { RIVER } from './districts.js';
 import { detailSpec, tankSpot } from './buildings.js';
 import { STREET_PROP_INFO } from './streetProps.js';
+import { roofHeight } from '../cities/kyoto/roofs.js';
+import { HOOKS } from '../cities/hooks.js';
 
 export const CELL = 16; // spatial hash cell, m
 
@@ -109,6 +111,7 @@ export function makeBuilding(o) {
     shopfront: o.shopfront, roofKind: o.roofKind, fireEscape: o.fireEscape,
     flowerBoxes: o.flowerBoxes, material: o.material, lod: o.lod,
     street: o.street ?? null, block: o.block ?? null,
+    form: o.form ?? null, // a city's own kind of building (cities/hooks.js)
   };
 }
 
@@ -208,6 +211,8 @@ export function buildColliders(chunk) {
     addCollider(chunk, { shape: 'seg', kind: 'soft', tag: 'pole', x0: l.x, y0: 0, z0: l.z, x1: l.x, y1: l.h, z1: l.z, r: 0.25 });
   }
 
+  for (const e of chunk.extras ?? []) HOOKS.extraColliders?.(e, (c) => addCollider(chunk, c));
+
   chunk.grid = new Map();
   chunk.bounds = null;
   hashColliders(chunk, chunk.colliders);
@@ -243,7 +248,7 @@ function hashColliders(chunk, list) {
 const cellKey = (i, k) => (i + 32768) * 65536 + (k + 32768);
 
 function colliderBounds(c) {
-  if (c.shape === 'box') {
+  if (c.shape === 'box' || c.shape === 'roof') {
     const ex = Math.abs(c.ax) * c.ha + Math.abs(c.az) * c.hb;
     const ez = Math.abs(c.az) * c.ha + Math.abs(c.ax) * c.hb;
     return [c.cx - ex, c.cx + ex, c.cz - ez, c.cz + ez];
@@ -263,7 +268,35 @@ function hitInto(out, kind, nx, ny, nz, px, py, pz, tag, src) {
   return out;
 }
 
+const _slope = { du: 0, dv: 0 };
+/** A pitched roof: solid from its eave line up to the tiles; one can fly under the eaves. */
+function testRoof(c, pos, radius, out) {
+  if (pos.y > c.y1 + radius || pos.y < c.y0 - radius) return null;
+  const dx = pos.x - c.cx, dz = pos.z - c.cz;
+  const u = dx * c.ax + dz * c.az, v = -dx * c.az + dz * c.ax;
+  const qu = Math.max(-c.ha, Math.min(c.ha, u)), qv = Math.max(-c.hb, Math.min(c.hb, v));
+  const h = roofHeight(c.rings, qu, qv, _slope);
+  const eu = u - qu, ev = v - qv, side = Math.hypot(eu, ev);
+  let nu, ny, nv, qy;
+  if (side > 1e-6) {
+    // beside it: the eave's edge
+    qy = Math.max(c.y0, Math.min(h, pos.y));
+    const ey = pos.y - qy, d = Math.hypot(side, ey);
+    if (d > radius) return null;
+    nu = eu / d; ny = ey / d; nv = ev / d;
+  } else if (pos.y < c.y0) {
+    nu = 0; ny = -1; nv = 0; qy = c.y0;
+  } else {
+    const k = 1 / Math.hypot(1, _slope.du, _slope.dv);
+    if ((pos.y - h) * k > radius) return null;
+    nu = -_slope.du * k; ny = k; nv = -_slope.dv * k; qy = h;
+  }
+  return hitInto(out, c.kind, nu * c.ax - nv * c.az, ny, nu * c.az + nv * c.ax,
+    c.cx + qu * c.ax - qv * c.az, qy, c.cz + qu * c.az + qv * c.ax, c.tag, c);
+}
+
 function testCollider(c, pos, radius, out = null) {
+  if (c.shape === 'roof') return testRoof(c, pos, radius, out);
   if (c.shape === 'box') {
     const dx = pos.x - c.cx, dz = pos.z - c.cz;
     const u = dx * c.ax + dz * c.az, v = -dx * c.az + dz * c.ax;
@@ -377,11 +410,16 @@ export function roofAt(chunks, pos, tags, margin = 0.6, below = 1.2, above = 2.5
     const list = chunk.grid.get(cellKey(Math.floor(pos.x / CELL), Math.floor(pos.z / CELL)));
     if (!list) continue;
     for (const c of list) {
-      if (c.shape !== 'box' || !tags.includes(c.tag)) continue;
-      if (pos.y < c.y1 - below || pos.y > c.y1 + above) continue;
+      const pitched = c.shape === 'roof';
+      if ((c.shape !== 'box' && !pitched) || !tags.includes(c.tag)) continue;
+      if (!pitched && (pos.y < c.y1 - below || pos.y > c.y1 + above)) continue;
       const dx = pos.x - c.cx, dz = pos.z - c.cz;
       const u = dx * c.ax + dz * c.az, v = -dx * c.az + dz * c.ax;
       if (Math.abs(u) > c.ha + margin || Math.abs(v) > c.hb + margin) continue;
+      if (pitched) {
+        const h = roofHeight(c.rings, Math.max(-c.ha, Math.min(c.ha, u)), Math.max(-c.hb, Math.min(c.hb, v)));
+        if (pos.y < h - below || pos.y > h + above) continue;
+      }
       if (!best || c.y1 > best.y1) best = c;
     }
   }
