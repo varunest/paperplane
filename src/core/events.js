@@ -6,7 +6,7 @@
 //   'run:contact'  {severity:'soft'|'hard', kind, point:Vector3, normal:Vector3, speed}
 //                  ('hard' = a glancing touch on a solid; a head-on hit is a run:end)
 //   'run:end'      {reason:'ground'|'wall'|'landing', position:Vector3, surface:string,
-//                   velocity:Vector3, normal?:Vector3}   ('landing' = settled on a roof/ledge)
+//                   velocity:Vector3, cameraVelocity:Vector3, normal?:Vector3}   ('landing' = settled on a roof/ledge)
 //   'run:approach'                                 final approach to her begins
 //   'run:delivered'                                letter is in her bag
 //   'wind:enter'   {type:'updraft'|'stream'|'cross'}

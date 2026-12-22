@@ -293,3 +293,19 @@ describe('wall cushion (air off the facades)', () => {
     expect(events.log.some(([n]) => n === 'run:contact' || n === 'run:end')).toBe(true);
   });
 });
+
+describe('a glancing touch, as drawn', () => {
+  it('turns the plane along the wall over a few frames, never in one', () => {
+    const { flight, events } = setup(fakeWorld({ wallX: 3 }), new THREE.Vector3(5, 0, -10));
+    const q = flight.plane.quaternion.clone(), p = flight.plane.position.clone();
+    let worstTurn = 0, worstMove = 0;
+    for (let i = 0; i < 120; i++) {
+      flight.update(1 / 60, null, { pitch: 0, yaw: 0.6 });
+      if (i) { worstTurn = Math.max(worstTurn, q.angleTo(flight.plane.quaternion)); worstMove = Math.max(worstMove, p.distanceTo(flight.plane.position)); }
+      q.copy(flight.plane.quaternion); p.copy(flight.plane.position);
+    }
+    expect(events.log.some(([n]) => n === 'run:contact')).toBe(true);
+    expect(worstTurn).toBeLessThan(0.12);
+    expect(worstMove).toBeLessThan(0.4);
+  });
+});

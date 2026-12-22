@@ -12,7 +12,7 @@
 //               windSide -1..1 (eased crosswind across the plane: + pushes it to its right),
 //               cushion -1..1 (eased wall cushion: air off a facade easing the plane along it, + to its right)}
 //   (thermals report as 'updraft'; 'wind:enter' is not emitted for downdrafts: they are a soft hazard, not a lift)
-// Emits on the bus: 'run:end' {reason:'ground'|'wall'|'landing', position, surface, velocity, normal?},
+// Emits on the bus: 'run:end' {reason:'ground'|'wall'|'landing', position, surface, velocity, cameraVelocity, normal?},
 //                   'run:contact' {severity:'soft'|'hard', kind, point, normal, speed}  ('hard' = a glancing touch on a solid),
 //                   'wind:enter' {type}.
 // World contract used: getWindSources(), collide(pos, radius), groundHeight(x, z), surfaceAt(pos).
@@ -34,6 +34,7 @@ const SOFT_GRACE = 0.5;       // s after a soft hit during which soft colliders 
 const LANDING_NORMAL_Y = 0.7; // a solid surface facing up this much (roof, ledge, tank top) is a landing
 const MAX_SUBSTEPS = 8;       // per update; main clamps dt to 1/20 s (3 substeps), so this only guards abuse
 const WIND_ENTER_LEVEL = 0.2;
+const BUMP_TAU = 0.14;        // s, the drawn plane catches up after a glancing touch
 // Wall cushion: air deflecting off a facade. A few short probes ahead find a wall;
 // a shallow approach (incidence below CUSHION_INC0, fading out by CUSHION_INC1) gets a
 // yaw bias along the wall (physics, capped with the other air yaw) and a soft push off
@@ -103,6 +104,10 @@ export function createFlight(scene, camera, world, events) {
   const vizCtx = { plane: null, ride: 0, level: 0, lift: 0, alive: false };
   const stepInput = { pitch: 0, yaw: 0, assistTarget: null, cushion: 0 };
   const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  // a bump turns and moves the glider at once; what is drawn eases there over BUMP_TAU
+  const bumpP = new THREE.Vector3(), bumpQ = new THREE.Quaternion(), poseQ = new THREE.Quaternion();
+  const drawnP = new THREE.Vector3(), drawnQ = new THREE.Quaternion(), easeQ = new THREE.Quaternion();
+  let bumped = false, bump = 0;
   const tipL = new THREE.Vector3(), tipR = new THREE.Vector3();
   const input0 = { pitch: 0, yaw: 0, assistTarget: null };
   const emit = (name, payload) => events?.emit?.(name, payload);
@@ -126,7 +131,7 @@ export function createFlight(scene, camera, world, events) {
     alive = false;
     let surface = 'street';
     try { surface = world?.surfaceAt?.(st.position) ?? surface; } catch { /* keep default */ }
-    const payload = { reason, position: st.position.clone(), surface, velocity: st.velocity.clone() };
+    const payload = { reason, position: st.position.clone(), surface, velocity: st.velocity.clone(), cameraVelocity: chase.velocity.clone() };
     if (normal) payload.normal = normal.clone();
     emit('run:end', payload);
   }
@@ -146,6 +151,7 @@ export function createFlight(scene, camera, world, events) {
     const dn = dir.dot(n);
     if (dn < 0) dir.addScaledVector(n, -1.3 * dn).normalize();
     else if (soft) dir.addScaledVector(n, 0.25).normalize(); // already leaving: just a nudge
+    bumped = true;
     const flat = Math.hypot(dir.x, dir.z);
     if (flat > 1e-3) st.heading = headingOf(dir);
     st.gamma = THREE.MathUtils.clamp(Math.atan2(dir.y, Math.max(flat, 1e-3)), -0.6, 0.3);
@@ -238,7 +244,21 @@ export function createFlight(scene, camera, world, events) {
       -st.heading + Math.sin(time * 1.1 + 1) * wob * 0.3,
       -st.bank + Math.sin(time * 1.7 + 2) * wob,
     );
-    plane.quaternion.setFromEuler(euler);
+    poseQ.setFromEuler(euler);
+    if (bumped) {
+      // hold what was on screen the frame before, as an offset that fades
+      bumped = false;
+      bump = 1;
+      bumpP.subVectors(drawnP, st.position).addScaledVector(st.velocity, dt || 0);
+      bumpQ.copy(poseQ).invert().premultiply(drawnQ);
+    } else bump *= Math.exp(-(dt || 0) / BUMP_TAU);
+    if (bump > 1e-3) {
+      plane.position.addScaledVector(bumpP, bump);
+      poseQ.premultiply(easeQ.identity().slerp(bumpQ, bump));
+    } else bump = 0;
+    plane.quaternion.copy(poseQ);
+    drawnP.copy(plane.position);
+    drawnQ.copy(poseQ);
     mesh.update(dt, lastPalette, { speed: st.speed, bank: st.bank, windLevel });
   }
 
@@ -263,6 +283,7 @@ export function createFlight(scene, camera, world, events) {
       contactCooldown = 0;
       softGrace = 0;
       cushion = 0;
+      bumped = false; bump = 0;
       plane.position.copy(st.position);
       if (pose?.quaternion) plane.quaternion.copy(pose.quaternion);
       else applyPose(0);

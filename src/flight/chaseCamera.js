@@ -55,6 +55,8 @@ export function createChaseCamera(camera) {
   const desired = new THREE.Vector3();
   const lookTarget = new THREE.Vector3();
   const tmp = new THREE.Vector3();
+  const velocity = new THREE.Vector3(); // m/s, how the camera itself is moving
+  const before = new THREE.Vector3();
 
   function seed(focus) {
     pos.copy(camera.position);
@@ -75,6 +77,7 @@ export function createChaseCamera(camera) {
     float = 0;
     seeded = true;
     since = 0;
+    velocity.set(0, 0, 0);
   }
 
   function update(dt, st, world) {
@@ -82,6 +85,7 @@ export function createChaseCamera(camera) {
     if (!seeded) seed(st.position);
     since += dt;
     clock += dt;
+    before.copy(pos);
     float += (THREE.MathUtils.clamp(st.float ?? 0, 0, 1) - float) * (1 - Math.exp(-dt / FLOAT_TAU));
     const soft = 1 + 1.5 * (1 - smooth(0, HANDOVER, since)); // slower right after handover
 
@@ -119,6 +123,7 @@ export function createChaseCamera(camera) {
     // a short final low-pass absorbs the pull-ins and the handover swing
     pos.lerp(desired, 1 - Math.exp(-dt / (0.06 + 0.5 * (soft - 1))));
     pos.y = Math.max(pos.y, ground + 0.5);
+    if (dt > 1e-6) velocity.lerp(before.subVectors(pos, before).divideScalar(dt), 1 - Math.exp(-dt / 0.05));
 
     lookTarget.copy(fwd).multiplyScalar(LOOK_AHEAD);
     lookTarget.y += 0.6;
@@ -143,6 +148,7 @@ export function createChaseCamera(camera) {
   return {
     seed,
     update,
+    velocity,
     unseed() { seeded = false; },
   };
 }

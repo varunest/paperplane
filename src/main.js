@@ -201,14 +201,14 @@ const startRun = guarded('startRun', async () => {
   if (progress.best === 0) ui.showHint('move the mouse to steer · find the wind');
 });
 
-const onRunEnd = guarded('onRunEnd', async ({ position, surface, normal, reason } = {}) => {
+const onRunEnd = guarded('onRunEnd', async ({ position, surface, normal, reason, velocity, cameraVelocity } = {}) => {
   if (!go('end')) return;
   // how it ended: a head-on wall hit, else where it came down (street, roof, park, pond, ...)
   telemetry.track('end', { kind: reason === 'wall' ? 'wall' : (surface ?? 'street'), distance: runDistance });
   audio.cue('crumple');
   const distance = Math.round(runDistance);
   progress = saveRun({ distance, delivered: false }); // save before the vignette plays
-  const id = await story.playVignette({ position, surface, normal });
+  const id = await story.playVignette({ position, surface, normal, velocity, cameraVelocity });
   const caption = pick(runRand, captions[id] ?? captions.pigeon ?? ['']);
   ui.hideAll();
   await ui.showEndCard({
