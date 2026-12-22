@@ -11,9 +11,13 @@ export const brownstone = {
     + '<path d="M0 32h10v-5h9v7h8v-5h13v19H0Z" fill="#6e3b32"/>'
     + '<path d="M3 23v-3.4l2.5-1.8L8 19.6V23M12 30.500h2M12 34h2M16 38h2M30 33h2M34 33h2M30 38h2M34 38h2M4 36h2M4 41h2" stroke="#ffd79a" stroke-width="1.6" fill="none"/>',
 
+  launchHeight: 28,       // m: the apartment's window
+  tower: { openFloor: 8, floors: 10 }, // its floor, and the storeys of the building
   districts: null,        // per-district overrides of world/districts.js DISTRICTS
   setts: false,           // stone setts on every street (else only in the old town), no road paint
-  airRise: 0, // m the lift reaches above the usual height over the local roofs
+  airRise: 0,             // m the lift reaches above the usual height over the local roofs
+  airLift: 0,             // m the street winds blow above their usual height (less near her plaza)
+  airCeiling: 110,        // m: no lift reaches higher
   stringY: 5.5,           // m: the lowest a line may cross a street
   trees: null,            // {avenue, park, court}: tree kinds to pick from instead of the defaults
   streetProps: null,      // the only street furniture kinds it has (null: all)

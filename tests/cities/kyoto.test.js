@@ -1,17 +1,17 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Vector3 } from 'three';
-import { pathPoint } from '../../src/core/path.js';
-import { HER_DISTANCE } from '../../src/core/config.js';
 import { roofHeight, gable, irimoya } from '../../src/cities/kyoto/roofs.js';
 
 // the city is fixed when the modules load, so it is named before they do
-let tiles, chunks, landmarks, storage;
+let tiles, chunks, landmarks, storage, pathPoint, HER_DISTANCE;
 beforeAll(async () => {
   globalThis.__PAPERPLANE_CITY = 'kyoto';
   tiles = await import('../../src/world/tiles.js');
   chunks = await import('../../src/world/chunks.js');
   landmarks = await import('../../src/world/landmarks.js');
   storage = await import('../../src/ui/storage.js');
+  ({ pathPoint } = await import('../../src/core/path.js'));
+  ({ HER_DISTANCE } = await import('../../src/core/config.js'));
 });
 afterAll(() => { delete globalThis.__PAPERPLANE_CITY; });
 

@@ -16,6 +16,8 @@ export const kyoto = {
     + '<path d="M10.500 15.500h6v3h-6ZM10 23.500h7v3h-7ZM9.500 32h8v3h-8ZM9 41h9v7H9Z" fill="#b5452f"/>'
     + '<g fill="#fbe4e4"><circle cx="35" cy="30" r="3.500"/><circle cx="31" cy="34" r="3"/><circle cx="37" cy="36" r="3.500"/></g>',
 
+  launchHeight: 28,
+  tower: { openFloor: 8, floors: 10 },
   districts: {
     residential: { ...HOUSE, colors: EARTH, avenueTrees: 0.42 },
     oldtown: { ...HOUSE, colors: EARTH, avenueTrees: 0.3, stringLights: [2, 4], tables: 0 },
@@ -25,6 +27,8 @@ export const kyoto = {
     plaza: { ...HOUSE, colors: EARTH, stringLights: 0 },
   },
   airRise: 10, // its roofs are low: without this a climb would buy half the glide
+  airLift: 0,
+  airCeiling: 110,
   setts: true,
   stringY: 4.3,
   trees: {

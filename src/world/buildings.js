@@ -289,7 +289,7 @@ export function* buildBuildingSteps(b, F, P, C) {
     ];
     for (const fc of faces) {
       if (b.bridge && (fc.name === '+b' || fc.name === '-b')) continue;
-      const hole = b.landmark === 'apartment' && fc.name === '+a' ? APT.hole : null;
+      const hole = b.landmark === 'apartment' && fc.name === '+a' && y0 < APT.holeY0 && wallTop > APT.holeY1 ? APT.hole : null;
       wall(F, fc.p0, fc.p1, y0, wallTop, fc.out, base, fh, bayT, hole);
     }
     if (b.bridge) {
@@ -377,6 +377,8 @@ export function* buildBuildingSteps(b, F, P, C) {
       roofProps(b, t, cx, cz, roofY, wallTop, spec, F, P, C, r, wallRGB, trimRGB);
     }
   }
+
+  if (b.crown) HOOKS.crown?.(b, F, P, spec.lod);
 
   if (b.landmark === 'kiosk') {
     const t = b.tiers[0];

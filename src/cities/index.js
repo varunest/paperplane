@@ -11,9 +11,10 @@
 // The city is fixed for the life of the page: the layout caches and the shaders are
 // built for it. Choosing another one stores it and reloads (cityUrl, below).
 import { brownstone } from './brownstone.js';
+import { newyork } from './newyork.js';
 import { kyoto } from './kyoto.js';
 
-export const CITIES = [brownstone, kyoto];
+export const CITIES = [brownstone, newyork, kyoto];
 export const DEFAULT_CITY = CITIES[0].id;
 
 export const cityById = (id) => CITIES.find((c) => c.id === id) ?? null;

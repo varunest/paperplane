@@ -133,6 +133,7 @@ export function buildColliders(chunk) {
         ax: b.ax, az: b.az, ha, hb: t.halfB, y0: t.y0, y1: t.y1,
       });
     }
+    if (b.crown) HOOKS.crownColliders?.(b, (c) => addCollider(chunk, c));
     for (const roof of b.form?.roofs ?? []) {
       // pitched tiles (cities/kyoto/roofs.js); a ghost is drawn but never in the way
       if (roof.ghost) continue;
