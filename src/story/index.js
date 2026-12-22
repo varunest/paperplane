@@ -2,7 +2,7 @@
 // Interface (Task 2 contract, story/index.js):
 //   createStory(scene, camera, world, flight, events?) => {   // events: emits 'story:release' at the throw
 //     playLaunch({skip}) => Promise<pose>,                  // pose = {position, quaternion, velocity, s}
-//     playVignette({position, surface, normal?}) => Promise<vignetteId>,   // id is a key of content/captions.js
+//     playVignette({position, surface, normal?, velocity?, cameraVelocity?}) => Promise<vignetteId>,   // id is a key of content/captions.js
 //     playDelivery() => Promise<void>,
 //     update(dt, palette),
 //   }
@@ -18,6 +18,8 @@ import { createLaunch } from './launch.js';
 import { chooseVignette, playVignetteScene, VIGNETTE_IDS } from './vignettes.js';
 import { createHerScene, createHerSceneSteps } from './delivery.js';
 import { createStepper } from './framing.js';
+import { preloadCast } from './cast/assets.js';
+import { createFall } from './fall.js';
 
 export { chooseVignette } from './vignettes.js';
 
@@ -95,6 +97,10 @@ export function createStory(scene, camera, world, flight, events = null) {
   //   frame, hidden until whole), long before the approach to her plaza, and
   //   rebuilt the same way for the next run after a delivery.
   launch.ensureThrower();
+  // the modelled cast of the endings: their files come once the first frames are out of the way
+  if (typeof document !== 'undefined') {
+    (globalThis.requestIdleCallback ?? ((f) => setTimeout(f, 1500)))(() => ['dog', 'pigeon', 'cleaner', 'robin'].forEach(preloadCast), { timeout: 4000 });
+  }
   let herBuild = null, herBuildStats = null;
   const buildHer = () => { herBuild = createStepper(createHerSceneSteps(ctx)); };
   buildHer();
@@ -125,6 +131,13 @@ export function createStory(scene, camera, world, flight, events = null) {
     vignette = null;
   }
 
+  /** What the letter lies on. At street level beside a building that is the pavement, not its roof or balcony. */
+  function restSurface(p, fallback) {
+    let s = fallback;
+    try { s = world.surfaceAt?.(p) ?? fallback; } catch { /* keep */ }
+    return (s === 'balcony' || s === 'roof') && p.y - world.groundHeight(p.x, p.z) < 0.6 ? 'street' : s;
+  }
+
   function freeCamera() {
     flight.setCameraMode?.('free');
   }
@@ -146,15 +159,28 @@ export function createStory(scene, camera, world, flight, events = null) {
       return launch.play({ skip }).finally(() => { if (busyToken === token) busy = null; });
     },
 
-    playVignette({ position, surface, normal, id: forceId } = {}) {
+    playVignette({ position, surface, normal, velocity, cameraVelocity, id: forceId } = {}) {
       freeCamera();
       // forceId: dev/testing only (window.__game.modules.story.playVignette({..., id}))
-      const id = VIGNETTE_IDS.includes(forceId) ? forceId : chooseVignette(surface, runRand);
-      const at = (position ?? flight.plane.position).clone();
+      const forced = VIGNETTE_IDS.includes(forceId) ? forceId : null;
+      let id = forced ?? chooseVignette(surface, runRand);
+      let at = (position ?? flight.plane.position).clone();
       settlePending();
       const token = (busy = 'vignette', busyToken = {});
       planeCtl.show(); // the letter in this scene (a pigeon may have carried off the last one)
-      vignette = playVignetteScene(ctx, id, at, surface, normal);
+      // it still has its speed: work out where it slides or flutters to, and play the scene there
+      let fall = null;
+      if (velocity && velocity.lengthSq() > 1e-6) {
+        const wall = !!normal && Math.abs(normal.y) < 0.5;
+        fall = createFall(world, { position: at, velocity, normal, quaternion: flight.plane.quaternion, cling: wall && id === 'windowCleaner' });
+        if (!fall.cling) {
+          at = fall.rest.clone();
+          const lies = restSurface(at, surface);
+          if (lies !== surface) { surface = lies; id = forced ?? chooseVignette(surface, runRand); }
+          normal = null; // it lies on something now, whatever it hit on the way
+        }
+      }
+      vignette = playVignetteScene(ctx, id, at, surface, normal, { fall, velocity: cameraVelocity ?? velocity });
       return vignette.done.finally(() => { if (busyToken === token) busy = null; });
     },
 

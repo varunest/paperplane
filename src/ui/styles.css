@@ -59,6 +59,36 @@
 .pp-cta { font-style: italic; font-size: clamp(18px, 1.75vw, 24px); letter-spacing: .02em; animation: pp-breathe 5.2s ease-in-out infinite; }
 .pp-best { margin-top: 1.5vh; font-size: clamp(14px, 1.15vw, 16px); letter-spacing: .02em; display: inline-flex; align-items: center; gap: 10px; }
 .pp-seal { width: 27px; height: 20px; flex: none; transform: rotate(-4deg); }
+.pp-cities { /* a slip of paper at the foot of the window */
+  position: absolute; left: 50%; bottom: clamp(12px, 3vh, 30px); transform: translateX(-50%); max-width: calc(100vw - 24px); box-sizing: border-box;
+  padding: 12px 18px 10px; border-radius: 3px; cursor: default; color: rgb(var(--umber));
+  background: linear-gradient(130deg, #fdf6e6, #f3e6cd); box-shadow: 0 1px 2px rgba(var(--umber), .4), 0 10px 30px rgba(var(--umber), .38);
+  opacity: 0; animation: pp-in 1.2s ease calc(var(--written, 0s) * .5) forwards;
+}
+.pp-cities-h { font-size: clamp(17px, 1.5vw, 20px); letter-spacing: .01em; margin-bottom: 8px; }
+.pp-cities-row { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 5px 2px 2px; }
+.pp-stamp {
+  appearance: none; border: 0; background: none; padding: 8px 6px 4px; cursor: pointer; font: inherit; color: inherit;
+  flex: 0 0 auto; width: 116px; display: flex; flex-direction: column; align-items: center; border-radius: 3px; transition: background .3s ease;
+}
+.pp-stamp-paper {
+  position: relative; display: block; width: 72px; height: 86px; padding: 6px; box-sizing: border-box; transform: rotate(-1.6deg);
+  filter: drop-shadow(0 1px 2px rgba(var(--umber), .55)); transition: transform .35s ease;
+}
+.pp-stamp:nth-child(even) .pp-stamp-paper { transform: rotate(1.8deg); }
+.pp-stamp-paper::before { /* the perforated edge */
+  content: ""; position: absolute; inset: 0; background: #fffaf0;
+  --holes: radial-gradient(circle at 50% 50%, transparent 1.9px, #000 2.2px) -3px -3.071px / 6px 6.143px;
+  -webkit-mask: var(--holes); mask: var(--holes);
+}
+.pp-stamp-paper > svg:first-child { position: relative; display: block; width: 60px; height: 74px; }
+.pp-postmark { position: absolute; width: 66px; height: 44px; right: -25px; bottom: -8px; color: rgba(44, 28, 24, .78); transform: rotate(-14deg); }
+.pp-stamp-name { margin-top: 9px; font-size: 17px; line-height: 1.2; white-space: nowrap; }
+.pp-stamp-here { font-size: 14px; line-height: 1.25; font-style: italic; }
+.pp-stamp:not(.is-here):hover { background: rgba(var(--umber), .09); }
+.pp-stamp:not(.is-here):hover .pp-stamp-paper, .pp-stamp:focus-visible .pp-stamp-paper { transform: translateY(-3px); }
+.pp-stamp.is-here { cursor: default; background: rgba(var(--umber), .13); }
+.pp-stamp:focus-visible { outline: 2px solid rgb(var(--umber)); outline-offset: -2px; }
 @keyframes pp-breathe { 0%, 100% { opacity: .72; } 50% { opacity: 1; } }
 /* tall windows: the two words stand one over the other */
 @media (max-aspect-ratio: 4/5) {
@@ -68,6 +98,12 @@
   .pp-word-plane { margin: calc(var(--h) * -.12) 0 0 2vw; }
   .pp-under { margin-top: 1vh; }
   .pp-shade { height: 92vh; }
+}
+/* narrow: the slip clears the mute button below it */
+@media (max-width: 560px) {
+  .pp-cities { bottom: 60px; padding: 10px 10px 8px; }
+  .pp-cities-row { gap: 2px; }
+  .pp-stamp { width: 108px; }
 }
 
 /* ---- hint: a whispered subtitle ---- */
@@ -224,7 +260,16 @@
 .pp-hint { z-index: 2; }
 @media (max-height: 520px) {
   .pp-map { width: clamp(100px, 27vh, 130px); }
-  .pp-title { padding-top: 7vh; }
+  .pp-title { padding-top: 5vh; }
+  /* low: small stamps beside their names */
+  .pp-cities { padding: 7px 10px; bottom: 8px; }
+  .pp-cities-h { font-size: 15px; margin-bottom: 2px; }
+  .pp-stamp { width: auto; padding: 4px 10px; display: grid; grid-template-columns: auto auto; column-gap: 12px; align-items: center; text-align: left; }
+  .pp-stamp-paper { grid-row: 1 / 3; width: 42px; height: 50px; padding: 4px; }
+  .pp-stamp-paper > svg:first-child { width: 34px; height: 42px; }
+  .pp-postmark { display: none; }
+  .pp-stamp-name { margin: 0; align-self: end; font-size: 16px; }
+  .pp-stamp-here { align-self: start; font-size: 13px; }
   .pp-leaf { padding: 20px 34px 10px; }
   .pp-stats { margin-top: 8px; font-size: 15px; line-height: 1.45; }
   .pp-stats b { font-size: 27px; }
@@ -233,7 +278,8 @@
 @media (max-width: 700px) { .pp-hint { bottom: 178px; padding-left: 28px; padding-right: 28px; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .pp-cta, .pp-glow, .pp-dart, .pp-pen, .pp-under, .pp-leaf, .pp-panel, .pp-panel i, .pp-cast, .pp-wax { animation: none !important; }
-  .pp-glow, .pp-dart, .pp-under { opacity: 1; }
+  .pp-cta, .pp-glow, .pp-dart, .pp-pen, .pp-under, .pp-cities, .pp-leaf, .pp-panel, .pp-panel i, .pp-cast, .pp-wax { animation: none !important; }
+  .pp-glow, .pp-dart, .pp-under, .pp-cities { opacity: 1; }
   .pp-pen { stroke-dashoffset: 0; }
+  .pp-stamp-paper { transition: none; }
 }

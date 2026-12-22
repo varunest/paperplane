@@ -7,7 +7,8 @@
 //   aWin    = (seed, winW, winH, style); style 0..3 are walls (its fraction carries
 //             the wall material and the shopfront bit), 4 is a flat roof (aFacade =
 //             metres from its middle, half sizes), 5 indoor plaster, 6 painted wood
-//             (winW = how much the room's own light lifts it).
+//             (winW = how much the room's own light lifts it). A city of timber adds
+//             7, tiled roofs, and 8, timber walls (timber.js, under PP_TIMBER).
 //
 // The block below only decides albedo, roughness, reflectance, relief, normal and
 // how much sun reaches a recessed point. Light, shadow, sky reflections and haze
@@ -18,6 +19,7 @@
 // Randomness hashes whole numbers only: a hash of an interpolated value differs in
 // its last bit from pixel to pixel, which used to speckle whole windows.
 import { WIN_Y0 } from '../landmarks.js';
+import { TIMBER_SURFACE } from './timber.js';
 
 export const FACADE_VARYINGS = /* glsl */`
 varying vec4 vFacade;
@@ -72,7 +74,7 @@ export const FACADE_SURFACE = /* glsl */`
   vec3 T = dot(Tc, Tc) > 1e-6 ? normalize(Tc) : vec3(1.0, 0.0, 0.0);
   bool flatFace = abs(N.y) > 0.7;
   bool roof = style > 3.6 && style < 4.5;
-  bool indoor = style > 4.5;
+  bool indoor = style > 4.5 && style < 6.5;
 
   // metres on the surface, and the pixel's size there
   vec2 wm = flatFace ? (roof ? uv : vWPos.xz) : vec2(roof || indoor ? dot(vWPos, T) : uv.x * bay, vWPos.y);
@@ -98,6 +100,9 @@ export const FACADE_SURFACE = /* glsl */`
   }
 #endif
 
+#ifdef PP_TIMBER
+${TIMBER_SURFACE}
+#endif
   if (roof) {
     // ------------------------------------------------------------ a flat roof
     float hb = ppHash(vec2(seed * 1.7, 5.1));

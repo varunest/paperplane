@@ -7,6 +7,7 @@
 //   kind 'line'  : a short script line over the footage
 //   kind 'paper' : the paper sheet (a dip to paper; t0..t1 fully covered, in/out fades)
 //   kind 'title' : "Paper Plane" in ink on the paper sheet
+//   kind 'credit': a small line at the foot of the paper sheet
 //   kind 'cta'   : the call to action and the URL, in ink on the paper sheet
 import { wordmark } from '../ui/wordmark.js';
 import { PLAY_URL } from './config.js';
@@ -27,6 +28,7 @@ export function createCards(root) {
     if (card.kind === 'line') e.innerHTML = `<p>${esc(card.text)}</p>`;
     else if (card.kind === 'title') e.innerHTML = `<h1 aria-label="Paper Plane">${wordmark().html}</h1>`;
     else if (card.kind === 'cta') e.innerHTML = `<p class="tr-play">${esc(card.text ?? 'Play free in your browser')}</p><p class="tr-url">${esc(card.url ?? PLAY_URL)}</p>`;
+    else if (card.kind === 'credit') e.innerHTML = `<p>${esc(card.text)}</p>`;
     else if (card.kind === 'paper') e.innerHTML = '<i class="tr-grain"></i>';
     e.style.opacity = '0';
     root.appendChild(e);

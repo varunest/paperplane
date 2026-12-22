@@ -6,6 +6,7 @@
 // cues fire at their times, and a master gain shapes the mix to the edit
 // (a swell at the throw, softer in the montage, sustained into the title, a fade at the end).
 import { createMusic } from '../audio/music.js';
+import { createScore } from './score.js';
 import { createAmbience, makeNoiseBuffer } from '../audio/ambience.js';
 import { createSfx } from '../audio/sfx.js';
 import { makeImpulse } from '../audio/index.js';
@@ -49,8 +50,11 @@ export async function renderSoundtrack(spec) {
   // nothing in an offline render (and could cut a note): keep every node connected
   const realTimeout = globalThis.setTimeout;
   globalThis.setTimeout = () => 0;
-  const music = createMusic(ctx, dry, reverbSend);
-  const ambience = createAmbience(ctx, dry, noise, music);
+  const music = spec.score ? createScore(ctx, dry, reverbSend) : createMusic(ctx, dry, reverbSend);
+  if (spec.score) { comp.threshold.value = -14; comp.knee.value = 18; comp.ratio.value = 2.2; comp.release.value = 0.45; } // let the score breathe
+  const air = ctx.createGain(); air.gain.value = spec.score ? 0.5 : 1; // a score sits above the wind
+  air.connect(dry);
+  const ambience = createAmbience(ctx, air, noise, music);
   const sfx = createSfx(ctx, music, ambience);
 
   // master gain automation, sampled finely (no zipper)

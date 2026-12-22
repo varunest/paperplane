@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { CAST, parseCast } from '../../src/story/cast/assets.js';
+import { SHAPES } from '../../src/story/cast/person.js';
+import { createModelDog, letterCues } from '../../src/story/cast/dog.js';
 import {
   makeSoftMaterial, createThrower, createHer, createCleaner, createBird, createDog, createDuck,
   createHerSteps, createBirdSteps, createDogSteps, headR, headZ, strand,
@@ -109,5 +113,118 @@ describe('time-sliced builds', () => {
   it('the animals yield between their parts', () => {
     expect(count(createBirdSteps(m, owner())).n).toBeGreaterThan(3);
     expect(count(createDogSteps(m, owner())).n).toBeGreaterThan(0);
+  });
+});
+
+// last in the file: from here on createThrower and createCleaner return the modelled men
+describe('the modelled men (public/cast)', () => {
+  const dir = new URL('../../public/cast/', import.meta.url);
+  const load = async (name) => {
+    const b = readFileSync(new URL(`${name}.glb`, dir));
+    return parseCast(name, b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+  };
+  const V = () => new THREE.Vector3();
+  const settle = (p, s = 1.5) => { for (let i = 0; i < s * 60; i++) p.update(1 / 60); p.root.updateMatrixWorld(true); };
+  const make = { thrower: () => createThrower(), cleaner: () => createCleaner(makeSoftMaterial()) };
+  for (const name of ['thrower', 'cleaner']) {
+    it(`${name}: within budget, every texture there, credited`, async () => {
+      await load(name);
+      const p = make[name]();
+      expect(p.modelled).toBe(true);
+      const s = stats(p.root);
+      expect(s.bad).toBe(0);
+      expect(s.calls).toBeLessThanOrEqual(8);
+      expect(s.tris).toBeLessThan(45000);
+      const files = [`${name}.glb`, ...Object.values(CAST[name]).map(([f]) => f)];
+      for (const f of files) expect(readdirSync(dir)).toContain(f);
+      expect(files.reduce((n, f) => n + statSync(new URL(f, dir)).size, 0)).toBeLessThan(1.6e6);
+      expect(readFileSync(new URL('CREDITS.txt', dir), 'utf8')).toContain('CC0');
+      for (const k of ['root', 'hips', 'chest', 'head', 'arms', 'pose', 'look', 'material', 'update', 'toChest', 'dispose']) expect(p[k]).toBeDefined();
+      p.dispose();
+    });
+    it(`${name}: hands go where they are sent, feet stay planted, elbows never snap`, async () => {
+      await load(name);
+      const p = make[name]();
+      p.pose.idle = 0; p.pose.breath = 0;
+      const foot = (s) => { let f; p.root.traverse((o) => { if (o.isBone && o.name.replace(/\W/g, '') === `foot${s}`) f = o; }); return f.getWorldPosition(V()); };
+      settle(p);
+      const was = ['L', 'R'].map(foot);
+      p.arms.R.target.set(-0.2, 0.45, 0.35); p.arms.L.target.set(0.15, 0.1, 0.3);
+      p.pose.lean = 0.2; p.pose.twist = -0.4; p.pose.weight = 1;
+      settle(p);
+      for (const s of ['L', 'R']) {
+        const at = p.toChest(p.arms[s].hand.getWorldPosition(V()));
+        expect(at.distanceTo(p.arms[s].target)).toBeLessThan(0.01);
+      }
+      ['L', 'R'].forEach((s, i) => expect(foot(s).distanceTo(was[i])).toBeLessThan(0.01));
+      p.arms.R.target.set(-0.3, 1.5, 1.5);      // far out of reach: the arm goes long, nothing breaks
+      settle(p);
+      expect(p.arms.R.hand.getWorldPosition(V()).toArray().every(Number.isFinite)).toBe(true);
+      p.dispose();
+    });
+  }
+  it('the face: blinks close, a smile and raised brows arrive', async () => {
+    await load('cleaner');
+    const p = make.cleaner();
+    let face; p.root.traverse((o) => { if (o.isMesh && 'blink' in (o.morphTargetDictionary ?? {})) face ??= o; });
+    const I = (k) => face.morphTargetInfluences[face.morphTargetDictionary[k]];
+    settle(p); const calm = I('smile');
+    p.pose.smile = 0.6; p.pose.brow = 0.6; p.pose.lids = 1;
+    settle(p);
+    expect(I('smile')).toBeGreaterThan(calm + 0.4);
+    expect(I('blink')).toBeGreaterThan(0.85);
+    expect(Object.keys(SHAPES)).toEqual(expect.arrayContaining(['pinch', 'open', 'hold']));
+    p.dispose();
+  });
+});
+
+describe('the modelled dog', () => {
+  const load = () => {
+    const b = readFileSync(new URL('../../public/cast/dog.glb', import.meta.url));
+    return parseCast('dog', b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+  };
+  const make = async () => createModelDog(await load(), { soft: makeSoftMaterial() });
+
+  it('is within budget: finite, few draws, fur layers included', async () => {
+    const d = await make();
+    let draws = 0, tris = 0;
+    d.root.traverse((o) => {
+      if (!o.isSkinnedMesh) return;
+      draws++;
+      tris += (o.geometry.index.count / 3) * (o.geometry.isInstancedBufferGeometry ? o.geometry.instanceCount : 1);
+      for (const v of o.geometry.attributes.position.array) if (!Number.isFinite(v)) throw new Error('not finite');
+    });
+    expect(draws).toBeLessThanOrEqual(8);
+    expect(tris).toBeLessThan(160000);
+    d.dispose();
+  });
+
+  it('acts without a jump: no bone but a lid, an ear or the tag ever snaps', async () => {
+    const d = await make(), last = {}, quick = /^(lid|ear|tag|tail|toes|paw|foot)/;
+    for (let i = 0; i < 900; i++) {
+      const t = i / 60;
+      d.update(t, 1 / 60, letterCues(t, 2));
+      for (const [n, b] of Object.entries(d.bones)) {
+        for (const v of b.quaternion.toArray()) expect(Number.isFinite(v)).toBe(true);
+        if (last[n]) expect(last[n].angleTo(b.quaternion) * 60, `${n} at ${t.toFixed(2)} s`).toBeLessThan(quick.test(n) ? 26 : 5);
+        last[n] = b.quaternion.clone();
+      }
+    }
+  });
+
+  it('wakes for the letter, looks up before the end card, and goes back to sleep', async () => {
+    const d = await make(), head = new THREE.Vector3();
+    const y = (from, to) => { for (let t = from; t < to; t += 1 / 30) d.update(t, 1 / 30, letterCues(t, 2)); d.root.updateMatrixWorld(true); return d.bones.head.getWorldPosition(head).y; };
+    const asleep = y(0, 2), up = y(2, 3.8), again = y(3.8, 9);
+    expect(up).toBeGreaterThan(asleep + 0.1);
+    expect(again).toBeCloseTo(asleep, 1);
+    expect(letterCues(9, 2).lidR).toBe(0);
+  });
+
+  it('the shared asset survives one dog going', async () => {
+    const asset = await load(), a = createModelDog(asset, { soft: makeSoftMaterial() });
+    a.dispose();
+    const b = createModelDog(asset, { soft: makeSoftMaterial() });
+    b.root.traverse((o) => { if (o.isSkinnedMesh) expect(o.geometry.attributes.position.count).toBeGreaterThan(100); });
   });
 });

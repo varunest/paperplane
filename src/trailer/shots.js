@@ -2,6 +2,7 @@
 // framing. buildTimeline(engine, aspect) => {frames, shots[], cards[]}.
 import * as THREE from 'three';
 import { play, kin, launch, vignette, follow, flyPath, keys, linKeys, seg, smooth, V } from './rig.js';
+import { NY_SHOTS, NY_CUT, NY_AUDIO } from './newyork.js';
 
 const FPS = 60;
 
@@ -161,10 +162,12 @@ const S = {
       focus: [0, 20, -60],
     });
   },
+  ...NY_SHOTS,
 };
 
 // ------------------------------------------------------------------ cuts
 const CUTS = {
+  newyork: NY_CUT,
   '16x9': {
     shots: ['hook', 'fold', 'throw', ['glide', 3.0], ['thermal', 3.2], ['turn', 3.4], 'river', 'oldtown', 'fountain', 'tram', 'pigeon', 'ducks', 'bluehour', 'her', 'approach', ['end', 5.2]],
     cards: (at) => [
@@ -204,6 +207,7 @@ const CUTS = {
 // Per shot (times relative to the shot): mix level, the flight state the wind
 // bed hears ({t0, t1, speed, inWind}), and one-shot cues (src/audio/sfx.js names).
 const AUDIO = {
+  ...NY_AUDIO,
   hook: { music: 0.2, level: 0.9, states: [{ t0: 0, t1: 99, speed: 10.5 }], cues: [{ t: 0.02, name: 'throw' }] },
   fold: { music: 0.12, level: 0.62, states: [], cues: [{ t: 0.6, name: 'rustle' }, { t: 1.7, name: 'rustle' }] },
   throw: { music: 0.4, level: 1.0, states: [{ t0: 0.4, t1: 99, speed: 10.5 }], cues: [{ t: 0.37, name: 'throw' }] },
@@ -258,5 +262,5 @@ export function buildTimeline(engine, aspect = '16x9') {
     const s = shots.find((x) => x.name === name);
     return s.start / FPS + dt;
   };
-  return { frames: start, shots, cards: cut.cards(at), audio: buildAudio(shots, start / FPS) };
+  return { frames: start, shots, cards: cut.cards(at), audio: { ...buildAudio(shots, start / FPS), score: !!cut.score } };
 }

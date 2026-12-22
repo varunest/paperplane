@@ -2,17 +2,24 @@
 // chooseVignette is pure (tested). The builders make small props at the
 // landing spot only for the vignette's lifetime and dispose them afterwards.
 import * as THREE from 'three';
+import { castAsset } from './cast/assets.js';
+import { createModelDog, letterCues } from './cast/dog.js';
 import { captions } from '../content/captions.js';
+import { directCleaner } from './cast/cleanerScene.js';
 import {
   createBirdSteps, createDogSteps, createDuckSteps, createCleanerSteps, makeSoftMaterial, tintSoftMaterial,
-  ell, limb, lathe, torus, box, cyl, makeMesh, merge, detail, D,
+  ell, limb, lathe, torus, box, cyl, makeMesh, merge, detail, paintFn, strand, D,
 } from './characters.js';
 import {
   smoother, easeInOutSine, easeInOutCubic, easeOutCubic, segment, bezier3, sampleTrack,
 } from './cameraPaths.js';
 import { shotPosition, orbitAt, composeLook, createStepper, runSync } from './framing.js';
 import { planVignette, planVignetteSteps, ignoreFor, SHOTS, FOUNTAIN_GEO, fountainNear, fountainRadius } from './vignetteFrame.js';
+import { createFallCamera } from './fall.js';
 import { worldProbeSteps } from './worldProbe.js';
+import { createModelBird } from './cast/bird.js';
+import { createPigeonAct, BEATS } from './cast/pigeonAct.js';
+import { createRobinAct } from './cast/robinAct.js';
 
 /** One ripple, outer radius 1: a soft lit crest, the darker trough behind it, a faint second swell. RGBA vertex colours. */
 function rippleGeo() {
@@ -63,8 +70,11 @@ export function chooseVignette(surface, rand = Math.random) {
 // ------------------------------------------------------------------ runtime
 const UP = new THREE.Vector3(0, 1, 0);
 const FWD = new THREE.Vector3(0, 0, -1);
+const FILL = 0.95;         // the soft fill on a sleeping dog, against the sky's own colour
 const REST_LEN = 0.34;     // the letter's size (m) once it's a prop
 export const VIGNETTE_RESOLVE = 3.8;
+const ROBIN_SCALE = 0.66;  // the modelled robin, from the pigeon's scale to his own (a little over life)
+const ROBIN_TWIG = 1 / ROBIN_SCALE;
 
 /** Quaternion for a plane lying flat on a surface, nose along dir (horizontal). */
 function flatQuat(dir, out = new THREE.Quaternion(), roll = 0) {
@@ -76,23 +86,33 @@ function flatQuat(dir, out = new THREE.Quaternion(), roll = 0) {
 /**
  * Falling-leaf drift from `from` to `to`: a quadratic arc (it hops up first if
  * it starts below the target) with a decaying sway and flutter, ending flat.
+ * live(t, p, q), when given, is the letter still finishing its fall: the drift
+ * then eases out of that motion instead of starting from a standstill, and only
+ * hops as far as it has to go.
  */
-function makeDrift(from, to, restQuat, side, dur, lift = 0.45) {
-  const ctrl = from.clone().lerp(to, 0.5);
-  ctrl.y = Math.max(from.y, to.y) + lift;
+function makeDrift(from, to, restQuat, side, dur, lift = 0.45, live = null) {
+  const start = from.clone(), ctrl = new THREE.Vector3();
   const startQuat = new THREE.Quaternion();
   const p = new THREE.Vector3(), q = new THREE.Quaternion(), tmp = new THREE.Quaternion();
+  const gap = Math.hypot(to.x - from.x, to.z - from.z), up = Math.max(0, to.y - from.y);
+  const hop = live ? lift * Math.max(smoother(segment(gap, 0.4, 1.4)), smoother(segment(up, 0.02, 0.3)) * 0.7) : lift;
+  const flutter = live ? 0.35 : 1;
   return {
     dur,
     captureStart(quat) { startQuat.copy(quat); },
     at(t) {
+      if (live) live(t, start, startQuat);
       const u = segment(t, 0, dur);
-      const e = easeInOutSine(u);
-      bezier3(from, ctrl, to, e, p);
-      const fade = 1 - u;
-      p.addScaledVector(side, Math.sin(u * Math.PI * 2.2) * 0.35 * fade * Math.min(1, from.distanceTo(to) / 2));
+      const e = live ? smoother(u) : easeInOutSine(u);
+      ctrl.copy(start).lerp(to, 0.5);
+      ctrl.y = live ? ctrl.y + Math.abs(to.y - from.y) / 2 + hop : Math.max(start.y, to.y) + hop;
+      bezier3(start, ctrl, to, e, p);
+      // up first, then across: over whatever it is about to lie on, not through it
+      if (live && up > 0.1) p.y = start.y + (to.y - start.y) * smoother(u * 1.9) + hop * 4 * e * (1 - e) * 0.5;
+      const fade = live ? 16 * u * u * (1 - u) * (1 - u) : 1 - u;
+      p.addScaledVector(side, Math.sin(u * Math.PI * 2.2) * 0.35 * flutter * fade * Math.min(1, from.distanceTo(to) / 2));
       q.slerpQuaternions(startQuat, restQuat, smoother(u));
-      tmp.setFromAxisAngle(FWD, Math.sin(u * Math.PI * 3) * 0.55 * fade);
+      tmp.setFromAxisAngle(FWD, Math.sin(u * Math.PI * 3) * 0.55 * flutter * fade);
       q.multiply(tmp);
       return { p, q, u };
     },
@@ -109,12 +129,18 @@ function makeDrift(from, to, restQuat, side, dur, lift = 0.45) {
  * flight left it and turns gently to the letter; then the scene is built and
  * the camera moves into its shot (or, if the way there is blocked, dips to the
  * haze and cuts). opts.sync plans in the first update (tests).
+ *
+ * opts.fall (fall.js) is the letter still on its way: landing is then where it will
+ * lie. It keeps moving, the camera with it, while the scene is planned; the scene's
+ * clock starts below zero and reaches 0 as the letter settles, so nothing ever waits
+ * for anything else. opts.velocity: the speed the camera was flying at.
  */
 export function playVignetteScene(ctx, id, landing, surface, contactNormal = null, opts = {}) {
   const { camera, world, director, planeCtl } = ctx;
-  const { budgetMs = 1.5, sync = false } = opts;
+  const { budgetMs = 1.5, sync = false, fall = null, velocity = null } = opts;
   const L = landing.clone();
-  const from = camera.position.clone();
+  const follow = fall ? createFallCamera(camera, fall, velocity ?? new THREE.Vector3(), world) : null;
+  const from = follow ? follow.endPos.clone() : camera.position.clone(); // where the move into the shot starts
   const prefer = from.clone().sub(L).setY(0);
   let resolve;
   const done = new Promise((r) => { resolve = r; });
@@ -147,7 +173,7 @@ export function playVignetteScene(ctx, id, landing, surface, contactNormal = nul
     Object.assign(stats, { planFrames: stepper.frames, planWorstMs: stepper.worstMs, planWorstStepMs: stepper.worstStepMs, planMs: stepper.totalMs });
     stepper.worstMs = 0; stepper.worstStepMs = 0;
     try {
-      return yield* buildVignetteSceneSteps(ctx, id, p, L, settle, reg);
+      return yield* buildVignetteSceneSteps(ctx, id, p, L, settle, reg, fall, () => fallT);
     } catch (e) {
       // a builder failed: it cleaned up after itself; the promise still settles once
       console.warn('[story] vignette scene failed:', e);
@@ -159,17 +185,31 @@ export function playVignetteScene(ctx, id, landing, surface, contactNormal = nul
   director.capture(Math.max(2, from.distanceTo(L)));
   planeCtl.take();
   let hold = 0;
+  let fallT = -1; // s since the contact; the first update shows the contact itself
+  const _fp = new THREE.Vector3(), _fq = new THREE.Quaternion();
 
   function update(dt, palette) {
     if (disposed) return;
+    if (fall) {
+      fallT = fallT < 0 ? 0 : fallT + dt;
+      follow.update(dt);
+      director.track(follow.pos, follow.look, follow.roll);
+    }
     if (!built) {
       hold += dt;
       stepper.step(sync ? Infinity : budgetMs);
       Object.assign(stats, { frames: stepper.frames, buildWorstMs: stepper.worstMs, buildWorstStepMs: stepper.worstStepMs, totalMs: stepper.totalMs });
-      if (director.mine) director.blend(L, L, 0, 0.55 * smoother(Math.min(1, hold / 1.1)));
+      if (fall) {
+        director.track(follow.pos, follow.look, follow.roll); // (building the scene took its own capture)
+        fall.sample(fallT, _fp, _fq);
+        planeCtl.set(_fp, _fq);
+        planeCtl.crumple?.(impactCrumple(fall, fallT));
+        if (director.mine) director.blend(L, L, 0);
+      } else if (director.mine) director.blend(L, L, 0, 0.55 * smoother(Math.min(1, hold / 1.1)));
       if (!stepper.done) return;
       built = stepper.value ?? null;
       if (!built) { disposed = true; settle(); return; }
+      if (fall) return; // its first frame is the next one: this one has been posed
     }
     built.update(dt, palette);
   }
@@ -191,13 +231,18 @@ export function playVignetteScene(ctx, id, landing, surface, contactNormal = nul
   };
 }
 
+/** The nose gives when it meets a wall (0..1), hardly at all on a slide. */
+const impactCrumple = (fall, t) => (fall.wall ? 0.22 : 0.08) * smoother(segment(t, 0, 0.14));
+/** The scene takes the letter over this long (s) before it settles; sooner when it has to lift onto something. */
+const TAKE_OVER = 0.55, TAKE_OVER_UP = 1.05;
+
 /**
  * Builds the planned scene a piece at a time (a generator: the props and
  * people are made over a few frames, hidden until done), then returns its
  * {update, dispose, focus}. reg.dispose is set at once, so a scene dropped
  * half-built is cleaned up too. settle() resolves the vignette (once).
  */
-function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
+function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg, fall = null, fallTime = null) {
   const { scene, camera, director, planeCtl } = ctx;
   reg.dispose = () => dispose();
   const owner = { geos: [] };
@@ -228,11 +273,15 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
   const shot = { focus: plan.focus.clone(), ...plan.shot };
   /** Point the camera at a spot in the scene's frame (the plan chose dist, height, side and orbit room). */
   const aim = (x, y, z) => shot.focus.copy(local(x, y, z));
-  const startPlane = planeCtl.plane.position.clone();
+  const startPlane = fall ? fall.rest.clone() : planeCtl.plane.position.clone();
   const startQuat = planeCtl.plane.quaternion.clone();
   // the letter's drift hops as high as the plan found clear
-  const makeDriftL = (a, b, q, sd, d) => makeDrift(a, b, q, sd, d, plan.driftLift ?? 0.45);
-  let t = 0;
+  let takeOver = TAKE_OVER;
+  const makeDriftL = (a, b, q, sd, d) => {
+    if (b.y - a.y > 0.1) takeOver = TAKE_OVER_UP;
+    return makeDrift(a, b, q, sd, d, plan.driftLift ?? 0.45, fall ? (_, p, q2) => fall.sample(fallTime(), p, q2) : null);
+  };
+  let t = 0, clockSet = false;
   let disposed = false;
   const lookExtra = new THREE.Vector3();
   let lookExtraW = 0;
@@ -258,7 +307,9 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
 
   // ------------------------------------------------------------ dog
   function* dog() {
-    const d = yield* createDogSteps(material, owner);
+    const asset = castAsset('dog');
+    if (asset) return yield* modelDog(asset);
+    const d = yield* createDogSteps(material, owner); // (his model did not load)
     yield;
     d.root.position.set(-0.12, 0, -0.05);
     d.root.rotation.y = 0.18;
@@ -317,12 +368,109 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
     };
   }
 
+  /** The terrier: asleep, chin on his paws, until a letter comes down on his back. */
+  function* modelDog(asset) {
+    const d = createModelDog(asset, { soft: material });
+    owner.people = [d];
+    d.root.position.set(-0.10, 0.014, -0.02);
+    d.root.rotation.y = 0.16;
+    d.root.scale.setScalar(1.04);
+    yield;
+    group.add(makeMesh(dogsCorner(), material, owner));
+    group.add(d.root);
+    yield;
+    // the letter rides on the anchor on his back: find where that is, asleep
+    group.updateMatrixWorld(true);
+    d.update(0, 0, letterCues(0, 1e3));
+    const settle = new THREE.Quaternion().setFromUnitVectors(UP, new THREE.Vector3(-0.10, 1, 0.20).normalize());
+    const ride = flatQuat(new THREE.Vector3(1, 0, 0.45)).premultiply(settle);
+    const at = new THREE.Vector3(), restQ = new THREE.Quaternion(), still = new THREE.Quaternion();
+    const seat = () => {
+      d.root.updateMatrixWorld(true);
+      d.letterAnchor.getWorldPosition(at);
+      d.letterAnchor.getWorldQuaternion(restQ).multiply(ride);
+    };
+    seat();
+    still.copy(restQ);
+    const drift = makeDriftL(startPlane, at.clone(), still, side, dur(1.3));
+    drift.captureStart(startQuat);
+    Object.assign(crumple, { k: 0.3, t0: drift.dur - 0.05, t1: drift.dur + 0.6 });
+    aim(...SHOTS.dog.focus);
+    const dusk = new THREE.Color();
+    return (time, dt, palette) => {
+      // he lies in the street's shade with the bright sky behind him: a soft fill from
+      // the camera's side, the colour of that sky, so his face reads (he and his things only)
+      if (palette?.hemiSky) material.userData.key.add(dusk.copy(palette.hemiSky).lerp(palette.sunColor ?? palette.hemiSky, 0.15).multiplyScalar(FILL));
+      d.update(time, dt, letterCues(time, drift.dur));
+      seat();
+      if (time < drift.dur) { const { p, q } = drift.at(time); planeCtl.set(p, q, lenAt(time, drift.dur)); } else {
+        // it touches, gives, and lies still but for his breath
+        const k = time - drift.dur;
+        _p.copy(at).addScaledVector(UP, 0.010 * Math.sin(k * 15) * Math.exp(-k * 6));
+        planeCtl.set(_p, restQ, REST_LEN);
+      }
+    };
+  }
+
+  /** His spot: a coir mat with a woven border, an enamel bowl of water, a well-loved ball. */
+  function dogsCorner() {
+    const parts = [];
+    // the mat, its long edges and corners a little curled by use
+    const mat = new THREE.PlaneGeometry(1.08, 0.62, 80, 46).rotateX(-Math.PI / 2);
+    const p = mat.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i) / 0.54, z = p.getZ(i) / 0.31;
+      p.setY(i, 0.012 + 0.012 * Math.max(0, x * x * x * x + z ** 6 * 0.4 - 0.75) + 0.0012 * Math.sin(x * 9 + z * 4));
+    }
+    mat.computeVertexNormals();
+    mat.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3), 3));
+    parts.push(detail(paintFn(mat, (x, y, z, c) => {
+      c.set(0x75654c);
+      const e = Math.max(Math.abs(x) - 0.46, Math.abs(z) - 0.23);
+      if (e > 0 && e < 0.028) c.set(0x54342f);                                   // the border
+      else if (e > -0.022 && e < -0.012) c.multiplyScalar(0.6);
+      const worn = Math.exp(-((x / 0.3) ** 2) - ((z / 0.16) ** 2));
+      // the shade he keeps under himself: trunk, forelegs, hind feet
+      const lie = Math.max(Math.exp(-(((x + 0.16) / 0.27) ** 4) - ((z / 0.15) ** 4)), 0.8 * Math.exp(-(((x - 0.14) / 0.20) ** 4) - ((z / 0.125) ** 4)));
+      c.multiplyScalar(1 - 0.62 * lie);
+      c.multiplyScalar((0.9 + 0.1 * Math.sin(x * 160) * Math.sin(z * 150)) * (1 + 0.14 * worn));
+    }), D.WEAVE, 1, 15, 9));
+    parts.push(box([1.06, 0.007, 0.60], 0x4a3c2c, [0, 0.0045, 0]));
+    for (let i = 0; i < 44; i++) {                                               // the fringe at its ends
+      const z = -0.30 + i * 0.01395, w = Math.sin(i * 12.9) * 0.5;
+      for (const s of [-1, 1]) parts.push(strand([[s * 0.535, 0.016, z], [s * 0.552, 0.010, z + w * 0.004], [s * (0.572 + w * 0.006), 0.004, z + w * 0.012]], 0x9a8a6c, { w: [0.005, 0.004], th: [0.004, 0.002], seg: 3, radial: 4 }));
+    }
+    for (const g of parts) g.translate(-0.02, 0, -0.01);
+    // the bowl: cream enamel, a blue rim chipped by years of eager drinking
+    const B = [0.40, 0, -0.42];
+    parts.push(lathe([[0, 0.004], [0.058, 0.004], [0.066, 0], [0.074, 0.006], [0.088, 0.040], [0.0925, 0.0465]], 0xe9e2d2, { pos: B, seg: 40 }));
+    parts.push(torus(0.0925, 0.0032, 0x2f4d70, { pos: [B[0], 0.0475, B[2]], rot: [Math.PI / 2, 0, 0], tseg: 44 }));
+    parts.push(lathe([[0.0895, 0.0465], [0.084, 0.034], [0.080, 0.028]], 0xddd5c4, { pos: B, seg: 40 }));
+    parts.push(cyl(0.083, 0.083, 0.001, 0x51616a, { pos: [B[0], 0.033, B[2]], seg: 40 }));
+    // the ball: felt gone grey-green, its seam a single curve
+    const C = [0.56, 0.0325, 0.06], seam = [];
+    const ball = detail(ell([0.0325, 0.0325, 0.0325], 0x9ba04a, C, null, 28), D.FUR, 0.9, 5, 4);
+    parts.push(paintFn(ball, (x, y, z, c) => c.multiplyScalar(0.82 + 0.2 * Math.sin(x * 210 + 1) * Math.sin(y * 170 + z * 130))));
+    for (let i = 0; i <= 40; i++) {
+      const a = (i / 40) * Math.PI * 2, k = 0.44 * Math.sin(2 * a);
+      const v = new THREE.Vector3(Math.cos(a) * Math.cos(k), Math.sin(k) * 1.6, Math.sin(a) * Math.cos(k)).normalize().multiplyScalar(0.0325).applyEuler(new THREE.Euler(0.7, 0.5, 0.3));
+      seam.push([C[0] + v.x, C[1] + v.y, C[2] + v.z]);
+    }
+    parts.push(strand(seam, 0xd8d3bf, { w: [0.0032, 0.0032], th: [0.0014, 0.0014], seg: 80, radial: 5, up: (q) => new THREE.Vector3(q.x - C[0], q.y - C[1], q.z - C[2]) }));
+    return parts;
+  }
+
   // ------------------------------------------------------------ pigeon
   function* pigeon(robin = false) {
     yield;
-    const b = yield* createBirdSteps(material, owner, { robin });
+    const cast = robin ? null : castAsset('pigeon');
+    const b = cast ? createModelBird(cast, { soft: material }) : yield* createBirdSteps(material, owner, { robin });
+    if (cast) (owner.people ??= []).push(b);
     yield;
-    group.add(b.root);
+    const stage = new THREE.Group(); // the modelled bird plays a little over life size: he has a whole street to hold
+    if (cast) stage.scale.setScalar(1.2);
+    stage.add(b.root);
+    group.add(stage);
     // a few crumbs he was already working on
     const crumbs = [];
     for (let i = 0; i < 9; i++) {
@@ -341,6 +489,7 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
     aim(...SHOTS.pigeon.focus);
     // off through open air (the plan checked the way out for walls and boughs)
     const flyEnd = new THREE.Vector3(...(plan.flyEnd ?? [3.5, 7.5, -5]));
+    if (cast) return pigeonActing(b, drift, rest, restQ, flyEnd);
     const flyCtrl = new THREE.Vector3(Math.sign(flyEnd.x || 1) * 0.4, 1.2, Math.sign(flyEnd.z || -1) * 0.4);
     const beakW = new THREE.Vector3();
     const flyDir = side.clone().multiplyScalar(flyEnd.x).addScaledVector(toCam, flyEnd.z).setY(0).normalize();
@@ -385,11 +534,41 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
       else {
         b.root.updateMatrixWorld(true);
         b.beakTip.getWorldPosition(beakW);
-        _q.copy(restQ).slerp(carriedQ, smoother(segment(time, 2.6, 2.9)));
-        _p.copy(beakW).addScaledVector(UP, -0.05);
-        planeCtl.set(_p, _q, REST_LEN * 0.9);
+        // picked up, not snapped up: it comes off the ground with the beak
+        const grab = smoother(segment(time, 2.6, 2.95));
+        _q.copy(restQ).slerp(carriedQ, smoother(segment(time, 2.65, 3.4)));
+        _p.copy(beakW).addScaledVector(UP, -0.05).lerp(restW, 1 - grab);
+        planeCtl.set(_p, _q, REST_LEN * (1 - 0.1 * grab));
         if (b.root.visible === false) planeCtl.hide();
       }
+    };
+  }
+
+  /** The modelled pigeon's scene (cast/pigeonAct.js): the letter is his from the moment it lies still. */
+  function pigeonActing(bird, drift, rest, restQ, flyEnd) {
+    const toLocal = group.quaternion.clone().invert(), land = drift.dur;
+    const quat = toLocal.clone().multiply(restQ);
+    // he takes it by the corner of the wing that points at him
+    const k = REST_LEN / 1.05, grip = new THREE.Vector3(0.43 * k, 0.145 * k, 0.26 * k).applyQuaternion(quat).add(rest);
+    const eye = shot.focus.clone().sub(group.position).applyQuaternion(toLocal).add(_v.set(shot.dist * (shot.sideK ?? 0), shot.height, shot.dist));
+    const S = bird.root.parent.scale.x, own = (v) => v.clone().divideScalar(S); // into his (scaled) space
+    const act = createPigeonAct(bird, { to: own(grip).add(_v.set(-0.2, 0, -0.03)).setY(0), land, letter: { rest: own(rest), quat, grip: own(grip) }, flyEnd: own(flyEnd), eye: own(eye) });
+    // a letter that fell from high up lands later: he makes up his mind a little faster
+    const pace = THREE.MathUtils.clamp(BEATS.leap / (3.5 - land), 1, 1.3);
+    let clock = 0;
+    Object.assign(crumple, { k: 0.35, t0: land + (BEATS.take + 0.1) / pace, t1: land + (BEATS.take + 0.4) / pace });
+    return (time, dt, palette) => {
+      const step = dt * (clock > land && clock < act.beats.leap ? pace : 1);
+      clock += step;
+      bird.fill(palette);
+      act.step(clock, step);
+      if (time < land) { const { p, q } = drift.at(time); planeCtl.set(p, q, lenAt(time, land)); }
+      else planeCtl.set(_p.copy(act.letterAt).multiplyScalar(S).applyQuaternion(group.quaternion).add(group.position), _q.copy(group.quaternion).multiply(act.letterQ), REST_LEN);
+      if (clock > act.beats.leap) {
+        lookExtraW = smoother(segment(clock, act.beats.leap + 0.05, act.beats.leap + 1.25)) * 0.5;
+        lookExtra.copy(bird.pose.at).multiplyScalar(S).applyQuaternion(group.quaternion).add(group.position);
+      }
+      if (act.gone) { bird.root.visible = false; planeCtl.hide(); }
     };
   }
 
@@ -930,37 +1109,43 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
     ];
     const holdOut = [0, 0, 0];
     const m4 = new THREE.Matrix4(), pp = new THREE.Vector3(), sc = new THREE.Vector3(), qq = new THREE.Quaternion(), blade = new THREE.Vector3();
-    return (time, dt) => {
+    const act = man.modelled ? directCleaner({ man, group, cradle, at: man.root.position.clone().add(cradle.position), stuck, lands: drift.dur, mirror, floor, restQ, size: REST_LEN }) : null;
+    const dusk = new THREE.Color();
+    return (time, dt, palette) => {
+      // a little of the sky on his face when the wall behind him is in shade
+      if (act && palette?.hemiSky) material.userData.key.add(dusk.copy(palette.hemiSky).multiplyScalar(0.3));
       // cradle arrives from above with a damped sway
       const arrive = easeOutCubic(segment(time, 0, 1.6));
       cradle.position.y = (1 - arrive) * drop;
       cradle.rotation.z = Math.sin(time * 2.6) * 0.035 * Math.exp(-time * 0.9);
-      // facing: wall while wiping, out toward the light while reading
-      const turn = smoother(segment(time, 2.55, 3.05)) * (1 - smoother(segment(time, 4.6, 5.1)));
-      _v.lerpVectors(wallFacing, outFacing, turn).normalize();
-      man.root.rotation.y = Math.atan2(_v.x, _v.z);
-      // right hand: squeegee strokes; left: peel, hold up to the light, pocket
-      const wipe = time < 2.4 || time > 5.0;
-      const ph = time * 2.4;
-      if (wipe) {
-        man.arms.R.target.set(-0.12 + Math.sin(ph) * 0.12, 0.38 + Math.cos(ph * 0.5) * 0.12, 0.45);
-      } else man.arms.R.target.set(-0.17, 0.02, 0.12);
-      man.toChest(peelW, peel);
-      holdTrack[2][1][0] = holdTrack[3][1][0] = peel.x;
-      holdTrack[2][1][1] = holdTrack[3][1][1] = peel.y;
-      holdTrack[2][1][2] = holdTrack[3][1][2] = peel.z;
-      man.arms.L.target.fromArray(sampleTrack(holdTrack, time, holdOut));
       const fk = 1 - smoother(segment(time, 1.3, 2.3));
       foam.scale.set(fk * mirror, fk, fk);
-      man.pose.breath = 1 + Math.sin(segment(time, 4.2, 4.9) * Math.PI) * 2.5;    // the sigh
-      man.pose.shrug = Math.sin(segment(time, 4.2, 4.9) * Math.PI) * 0.02;
-      man.pose.headRoll = Math.sin(segment(time, 3.2, 4.3) * Math.PI) * 0.22;
-      man.look.weight = 1;
-      man.update(dt);
-      man.root.updateMatrixWorld(true);
+      const wipe = act ? time < 2.2 : time < 2.4 || time > 5.0;
+      let held = null;
+      if (act) { const r = act(time, dt); blade.copy(r.blade); held = r.letter; } else {
+        // facing: wall while wiping, out toward the light while reading
+        const turn = smoother(segment(time, 2.55, 3.05)) * (1 - smoother(segment(time, 4.6, 5.1)));
+        _v.lerpVectors(wallFacing, outFacing, turn).normalize();
+        man.root.rotation.y = Math.atan2(_v.x, _v.z);
+        // right hand: squeegee strokes; left: peel, hold up to the light, pocket
+        const ph = time * 2.4;
+        if (wipe) {
+          man.arms.R.target.set(-0.12 + Math.sin(ph) * 0.12, 0.38 + Math.cos(ph * 0.5) * 0.12, 0.45);
+        } else man.arms.R.target.set(-0.17, 0.02, 0.12);
+        man.toChest(peelW, peel);
+        holdTrack[2][1][0] = holdTrack[3][1][0] = peel.x;
+        holdTrack[2][1][1] = holdTrack[3][1][1] = peel.y;
+        holdTrack[2][1][2] = holdTrack[3][1][2] = peel.z;
+        man.arms.L.target.fromArray(sampleTrack(holdTrack, time, holdOut));
+        man.pose.breath = 1 + Math.sin(segment(time, 4.2, 4.9) * Math.PI) * 2.5;    // the sigh
+        man.pose.shrug = Math.sin(segment(time, 4.2, 4.9) * Math.PI) * 0.02;
+        man.pose.headRoll = Math.sin(segment(time, 3.2, 4.3) * Math.PI) * 0.22;
+        man.look.weight = 1;
+        man.update(dt);
+        man.root.updateMatrixWorld(true);
+      }
       // drips: glass beads wander down; squeegee drips fall to the deck while he wipes
-      man.arms.R.hand.getWorldPosition(blade);
-      group.worldToLocal(blade);
+      if (!act) { man.arms.R.hand.getWorldPosition(blade); group.worldToLocal(blade); blade.y -= 0.2; }
       for (let i = 0; i < ND; i++) {
         const s = dripSeeds[i];
         if (s.glass) {
@@ -970,20 +1155,21 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
         } else {
           const cyc = ((time + s.delay) % 0.9) / 0.9;
           pp.copy(blade);
-          pp.x += (i - 11) * 0.03; pp.y -= 0.2 + cyc * cyc * 1.2; pp.z += 0.02;
+          pp.x += (i - 11) * 0.03; pp.y -= cyc * cyc * 1.2; pp.z += 0.02;
           sc.setScalar(wipe && time > 1.0 && pp.y > floor ? 1 - cyc * 0.4 : 0);
         }
         drips.setMatrixAt(i, m4.compose(pp, qq.identity(), sc));
       }
       drips.instanceMatrix.needsUpdate = true;
       if (time < 2.7) {
-        man.look.target = stuckW;
+        if (!act) man.look.target = stuckW;
         if (time < drift.dur) { const { p, q } = drift.at(time); planeCtl.set(p, q, lenAt(time, drift.dur)); }
         else {
           const slide = easeOutCubic(segment(time, drift.dur, drift.dur + 0.8)) * 0.15;
           planeCtl.set(_p.copy(stuckW).addScaledVector(UP, 0.15 - slide), restQ, REST_LEN);
         }
-      } else {
+      } else if (held) planeCtl.set(held.position, held.quaternion, held.size);
+      else {
         man.arms.L.hand.getWorldPosition(pocket);
         const toPocket = smoother(segment(time, 4.8, 5.3));
         if (toPocket > 0) {
@@ -1281,10 +1467,14 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
 
     // a robin comes to see
     yield;
-    const bird = yield* createBirdSteps(material, owner, { robin: true });
+    const cast = castAsset('robin');
+    const bird = cast ? createModelBird(cast, { soft: material, robin: true }) : yield* createBirdSteps(material, owner, { robin: true });
+    if (cast) (owner.people ??= []).push(bird);
     yield;
-    bird.root.scale.setScalar(0.75);
-    group.add(bird.root);
+    const stage = new THREE.Group(); // the modelled robin is made in the pigeon's scale and plays about his perch
+    if (cast) stage.scale.setScalar(ROBIN_SCALE); else bird.root.scale.setScalar(0.75);
+    stage.add(bird.root);
+    group.add(stage);
 
     const catchW = () => local(catchLocal.x, catchLocal.y, catchLocal.z);
     const restQ = flatQuat(new THREE.Vector3(1, 0, 0.6).applyQuaternion(group.quaternion), new THREE.Quaternion(), -0.25);
@@ -1296,6 +1486,22 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
     bird.root.rotation.y = Math.PI; // faces the letter (-X)
     const birdFrom = perch.clone().add(new THREE.Vector3(2.2, 1.6, -1.2));
     const birdCtrl = birdFrom.clone().lerp(perch, 0.5).add(new THREE.Vector3(0, 0.6, 0));
+    let act = null;
+    if (cast) {
+      bird.root.rotation.y = 0;
+      stage.position.copy(perch); stage.rotation.y = Math.PI; stage.updateMatrix();
+      const inv = stage.matrix.clone().invert();
+      if (worldTree) { // the twig that holds the letter, and him: it leaves the crown behind and comes out past the letter
+        const pt = (x, y, z) => [x * ROBIN_TWIG, y * ROBIN_TWIG, z * ROBIN_TWIG];
+        const twig = makeMesh([
+          limb(pt(1.25, -0.16, 0.30), pt(0.62, -0.10, 0.10), 0.017, 0x4d3a2c, 8), limb(pt(0.62, -0.10, 0.10), pt(0.24, -0.045, 0.03), 0.013, 0x54402f, 8),
+          limb(pt(0.24, -0.045, 0.03), pt(-0.06, -0.010, 0), 0.0105, 0x5a4533, 8), limb(pt(-0.06, -0.010, 0), pt(-0.26, 0.05, -0.04), 0.007, 0x64503a, 6),
+          limb(pt(-0.10, 0, -0.01), pt(-0.17, -0.07, 0.07), 0.005, 0x64503a, 6), limb(pt(0.40, -0.07, 0.05), pt(0.30, 0.05, 0.16), 0.006, 0x64503a, 6),
+        ], material, owner);
+        stage.add(twig);
+      }
+      act = createRobinAct(bird, { from: birdFrom.clone().applyMatrix4(inv), ctrl: birdCtrl.clone().applyMatrix4(inv) });
+    }
     const m4 = new THREE.Matrix4(), pp = new THREE.Vector3(), qq = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1), eu = new THREE.Euler();
     const HEAD = [[0, 0], [2.4, 0], [2.6, 0.45], [3.2, 0.45], [3.4, -0.35], [3.9, -0.35], [4.2, 0]];
     const ONE = new THREE.Vector3(1, 1, 1);
@@ -1331,16 +1537,22 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
       cards.instanceMatrix.needsUpdate = true;
       eu.order = 'XYZ';
       // robin flies in at ~1.5 s, lands, hops closer, tilts its head at the letter
-      const fl = segment(time, 1.3, 2.3);
-      bezier3(birdFrom, birdCtrl, perch, easeInOutSine(fl), bird.root.position);
-      bird.root.position.y += -Math.sin(fl * Math.PI) * 0.05 + sway * 0.6 * (fl >= 1 ? 1 : 0);
-      bird.root.visible = time > 1.3;
-      const flap = fl < 1 ? Math.sin(time * 36) * 0.9 : 0;
-      bird.wings[0].rotation.x = -flap; bird.wings[1].rotation.x = flap;
-      const hop = segment(time, 2.7, 3.0);
-      bird.root.position.x -= Math.min(1, hop) * 0.07;
-      bird.root.position.y += Math.sin(hop * Math.PI) * 0.04;
-      bird.head.rotation.x = sampleTrack(HEAD, time);
+      if (act) {
+        stage.position.y = perch.y + sway * 0.6 * segment(time, 2.25, 2.4);
+        bird.fill(palette);
+        act.step(time, dt);
+      } else {
+        const fl = segment(time, 1.3, 2.3);
+        bezier3(birdFrom, birdCtrl, perch, easeInOutSine(fl), bird.root.position);
+        bird.root.position.y += -Math.sin(fl * Math.PI) * 0.05 + sway * 0.6 * (fl >= 1 ? 1 : 0);
+        bird.root.visible = time > 1.3;
+        const flap = fl < 1 ? Math.sin(time * 36) * 0.9 : 0;
+        bird.wings[0].rotation.x = -flap; bird.wings[1].rotation.x = flap;
+        const hop = segment(time, 2.7, 3.0);
+        bird.root.position.x -= Math.min(1, hop) * 0.07;
+        bird.root.position.y += Math.sin(hop * Math.PI) * 0.04;
+        bird.head.rotation.x = sampleTrack(HEAD, time);
+      }
       if (time < drift.dur) { const { p, q } = drift.at(time); planeCtl.set(p, q, lenAt(time, drift.dur)); }
       else {
         _p.copy(catchLocal).add(_v.set(0, -sway * 0.6, sway * 0.15));
@@ -1381,10 +1593,13 @@ function* buildVignetteSceneSteps(ctx, id, plan, L, settle, reg) {
   function update(dt, palette) {
     if (disposed) return;
     t += dt;
+    // still falling: the scene is there, its clock runs up to 0 as the letter settles
+    if (fall && !clockSet) { clockSet = true; t = Math.min(0, fallTime() - (fall.settle - takeOver)); }
     tintSoftMaterial(material, palette, { rim: 0.25, fill: 0.06 });
     if (stoneMat) tintSoftMaterial(stoneMat, palette, { rim: 0.03, fill: 0.06, key: 0.03 });
     vg(t, dt, palette);
-    planeCtl.crumple?.(crumple.k * smoother(segment(t, crumple.t0, crumple.t1)));
+    const creased = smoother(segment(t, crumple.t0, crumple.t1));
+    planeCtl.crumple?.(fall ? THREE.MathUtils.lerp(impactCrumple(fall, fallTime()), crumple.k, creased) : crumple.k * creased);
     // camera: ease from wherever the chase left it to the framed shot, then a
     // slow orbit that eases to a stop before anything could come between
     shotPosition(shot.focus, toCam, shot, camGoal, orbitAt(t, shot.sweep));

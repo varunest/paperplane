@@ -115,3 +115,43 @@ describe('createLife', () => {
     expect(group.children.length).toBe(before - life.meshes.length);
   });
 });
+
+describe('people and a letter on the ground', () => {
+  const nearest = (y) => {
+    const life = createLife(new Group(), createMaterials());
+    const at = pathFrame(260).point.clone().setY(25);
+    life.setFocus(at);
+    for (let k = 0; k < 30; k++) life.update(260, 1 / 30);
+    const { walkers } = life.debug(), peds = life.meshes.find((m) => m.name === 'pedestrians');
+    // someone out walking, put in the middle of a block, with the camera coming to rest 8 m ahead
+    const midBlock = ({ line, along }) => {
+      const P = line.axis === 'z' ? Grid.PZ : Grid.PX, o0 = line.axis === 'z' ? Grid.Z0 : 0;
+      return o0 + (Math.floor((along - o0) / P) + 0.5) * P;
+    };
+    // near enough that moving the view there does not lay the street out afresh
+    const near = (o) => (o.line.axis === 'z' ? Math.hypot(o.line.c - at.x, midBlock(o) - at.z) : Math.hypot(midBlock(o) - at.x, o.line.c - at.z)) < 90;
+    const w = walkers.find((o) => o.placed && !o.stand && !o.mate && near(o) && midBlock(o) > o.line.lo + 20 && midBlock(o) < o.line.hi - 20);
+    const z = w.line.axis === 'z';
+    w.along = midBlock(w);
+    w.dir = 1;
+    life.update(260, 0);
+    peds.getMatrixAt(walkers.indexOf(w), m4);
+    const spot = new Vector3().setFromMatrixPosition(m4);
+    if (z) spot.z += 8; else spot.x += 8;
+    life.setFocus(spot.setY(y));
+    let min = Infinity;
+    for (let k = 0; k < 30 * 25; k++) {
+      life.update(260, 1 / 30);
+      for (const v of visible(peds)) min = Math.min(min, Math.hypot(v.x - spot.x, v.z - spot.z));
+    }
+    return min;
+  };
+
+  it('nobody walks through a camera lying beside it', () => {
+    expect(nearest(0.4)).toBeGreaterThan(1.5);
+  });
+
+  it('they walk on as usual while the plane is in the air', () => {
+    expect(nearest(25)).toBeLessThan(1.5);
+  });
+});

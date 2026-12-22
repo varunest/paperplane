@@ -1,6 +1,7 @@
 // One palette drives sky, sun, fog, ambient, building tints, window glow and
 // post-processing. It depends on progress along the route only, never on time.
 // Pure; safe to import in node tests.
+import { CITY } from '../cities/index.js';
 import { Color, MathUtils } from 'three';
 import { HER_DISTANCE } from './config.js';
 
@@ -141,6 +142,7 @@ export function paletteAt(progress) {
   const out = { progress: p };
   for (const f of COLOR_FIELDS) out[f] = KEY_COLORS[i][f].clone().lerp(KEY_COLORS[i + 1][f], t);
   for (const f of NUMBER_FIELDS) out[f] = a[f] + (b[f] - a[f]) * t;
+  CITY.palette?.(out, p); // the city's own air
   return out;
 }
 

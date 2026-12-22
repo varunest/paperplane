@@ -198,6 +198,23 @@ void main() {
   col = col * clear + cl.rgb + behind * clear + sunLight * mix(0.1, 1.0, clear * clear);
 
   // The city goes on: two ranges of far roofs, barely darker than the haze.
+#ifdef HILLS
+  // wooded mountains round a valley: three ranges, each paler than the one before it
+  if (h < HILLS * 1.15 && h > -0.05) {
+    float az = atan(d.x, -d.z), px = max(cloudParams.w, 0.0008);
+    float sunAz = atan(sunDir.x, -sunDir.z), da = atan(sin(az - sunAz), cos(az - sunAz));
+    float gap = 0.42 + 0.58 * smoothstep(0.1, 0.9, abs(da));    // the valley opens where the sun goes down
+    for (int i = 0; i < 3; i++) {
+      float k = float(i), a = az + k * 1.7;                      // whole waves only: no seam behind
+      float crest = 0.52 + 0.2 * sin(a * 3.0 + k) + 0.15 * sin(a * 5.0 + 2.1 * k + 0.6) + 0.07 * sin(a * 11.0 + k * 3.0) + 0.035 * sin(a * 23.0 + 1.3) + 0.012 * sin(a * 67.0) + 0.006 * sin(a * 151.0);
+      float top = HILLS * gap * crest * (1.0 - 0.27 * k);
+      float in1 = 1.0 - smoothstep(top - px, top + px, h);
+      float mist = smoothstep(top, -0.004, h);                   // haze lies in the folds and at their feet
+      vec3 hill = mix(air * vec3(0.4, 0.5, 0.66), air + glow * 0.7, 0.62 - 0.17 * k + 0.4 * mist * mist);
+      col = mix(col, hill, in1 * smoothstep(-0.05, 0.0, h) * 0.94);
+    }
+  }
+#else
   if (h < 0.075 && h > -0.05) {
     float az = atan(d.x, -d.z);
     float px = max(cloudParams.w, 0.0008);
@@ -217,6 +234,7 @@ void main() {
       col += cityLights * w * exp(-dot(q, q) * 14.0) * max(s1, s2) * smoothstep(-0.03, 0.0, h);
     }
   }
+#endif
 
   // Dither against banding in the smooth gradient.
   col += (atmoHash12(gl_FragCoord.xy + fract(time) * 61.0) - 0.5) / 255.0 * (0.3 + col);

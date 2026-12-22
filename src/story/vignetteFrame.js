@@ -22,8 +22,8 @@ const _w = new THREE.Vector3();
  * view level, the street and the facades behind it; absent: the centre).
  */
 export const SHOTS = {
-  dog: { focus: [0.05, 0.2, 0], dist: 1.45, height: 0.55, sideK: 0.15, frameY: -1 / 3 },
-  pigeon: { focus: [-0.15, 0.15, 0], dist: 1.5, height: 0.42, sideK: 0.12, frameY: -1 / 3 },
+  dog: { focus: [0.05, 0.2, 0], dist: 1.3, height: 0.48, sideK: 0.15, frameY: -1 / 3 },
+  pigeon: { focus: [-0.12, 0.15, 0], dist: 1.12, height: 0.32, sideK: 0.12, frameY: -1 / 3 },
   // low over the rim, looking a little past the letter: the falling sheet of water behind it
   fountain: { focus: [0, 0.32, -0.45], dist: 2.5, height: 0.82, sideK: 0.3 },
   // low over the water, the letter afloat in the near third, the ducks coming in behind it

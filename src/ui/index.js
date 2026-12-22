@@ -1,7 +1,8 @@
 // Paper Plane UI (Task 7). DOM only, no draw calls.
 // Interface (Task 2 contract, ui/index.js):
 //   createUI(root, events) => {
-//     showTitle({best, delivered}) => Promise<void>,          // resolves on click
+//     showTitle({best, delivered, cities, city, onCity}) => Promise<void>, // resolves on click;
+//       cities [{id, name, line, stamp}]: postage stamps to choose from, onCity(id) when one is picked
 //     showHint(text), setDistance(m, remainingToHer),
 //     showEndCard({distance, best, remaining, caption}) => Promise<'again'>,
 //     showNote({text}) => Promise<'again'|'keep'>,
@@ -38,6 +39,17 @@ const SPEAKER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stro
 const INK = { full: [44, 28, 24], pale: [102, 72, 56], nib: 1.32, font: 'Georgia, serif' };
 const WRITE_AT = 1900;                    // ms: the sheet has unfolded; the pen starts
 const WORD_MS = 125;                      // ms a word takes to write
+
+/** The cities as postage stamps on a slip of paper at the foot of the title, clear of where one clicks to throw; the one being flown is postmarked. */
+function stampRow(cities, city) {
+  return '<div class="pp-cities" role="group" aria-labelledby="pp-cities-h"><div class="pp-cities-h" id="pp-cities-h">Choose your city</div><div class="pp-cities-row">' + cities.map((c) => {
+    const here = c.id === city;
+    return `<button type="button" class="pp-stamp${here ? ' is-here' : ''}" data-city="${esc(c.id)}" aria-pressed="${here}" title="${esc(c.line)}">`
+      + `<span class="pp-stamp-paper"><svg viewBox="0 0 40 48" aria-hidden="true">${c.stamp}</svg>`
+      + (here ? '<svg class="pp-postmark" viewBox="0 0 60 40" aria-hidden="true" fill="none" stroke="currentColor"><circle cx="20" cy="20" r="14.500" stroke-width="1.5"/><circle cx="20" cy="20" r="9.500" stroke-width=".9"/><path d="M34 12c5-3 8 3 13 0s7 1 10 0M35 20c5-3 8 3 13 0s6 1 9 0M34 28c5-3 8 3 13 0s7 1 10 0" stroke-width="1.3"/></svg>' : '')
+      + `</span><span class="pp-stamp-name">${esc(c.name)}</span><span class="pp-stamp-here">${here ? 'flying here' : '&nbsp;'}</span></button>`;
+  }).join('') + '</div></div>';
+}
 
 export function createUI(root, events) {
   root.classList.add('pp');
@@ -170,14 +182,18 @@ export function createUI(root, events) {
   return {
     map,
 
-    showTitle({ best = 0, delivered = false } = {}) {
+    showTitle({ best = 0, delivered = false, cities = [], city = null, onCity = null } = {}) {
       hide(hud); hide(prog); hide(hint);
       const bits = [best > 0 ? `best ${fmt(best)}` : '', delivered ? 'delivered' : ''].filter(Boolean).join(' · ');
       const mark = wordmark();
       title.style.setProperty('--written', reduced() ? '0s' : `${(mark.seconds * 0.6).toFixed(2)}s`);
       title.innerHTML = `<div class="pp-shade"></div><h1 class="pp-name"><span class="pp-sr">Paper Plane</span>${mark.html}</h1>`
-        + `<div class="pp-under"><div class="pp-cta">${window.matchMedia?.('(pointer: coarse)').matches ? 'tap' : 'click'} to throw</div>`
-        + (bits ? `<div class="pp-best">${delivered ? SEAL : ''}<span>${bits}</span></div>` : '') + `</div>`;
+        + `<div class="pp-under"><div class="pp-cta">${window.matchMedia?.('(pointer: coarse)').matches ? 'tap' : 'click'} to throw${cities.length > 1 ? ` over ${esc(cities.find((c) => c.id === city)?.name ?? 'the city')}` : ''}</div>`
+        + (bits ? `<div class="pp-best">${delivered ? SEAL : ''}<span>${bits}</span></div>` : '') + `</div>`
+        + (cities.length > 1 ? stampRow(cities, city) : '');
+      for (const b of title.querySelectorAll('.pp-stamp')) {
+        b.addEventListener('click', () => { if (b.dataset.city !== city) onCity?.(b.dataset.city); });
+      }
       for (const c of title.querySelectorAll('.pp-glow')) mark.glow(c);
       show(title);
       return new Promise((resolve) => {
@@ -186,7 +202,7 @@ export function createUI(root, events) {
           window.removeEventListener('keydown', onDown);
         };
         const onDown = (e) => {
-          if (e.target?.closest?.('.pp-mute')) return;
+          if (e.target?.closest?.('.pp-mute, .pp-cities')) return;
           // keyboard: Space or Enter throws (not while a button has focus)
           if (e.type === 'keydown' && (e.repeat || (e.key !== ' ' && e.key !== 'Enter') || e.target?.closest?.('button'))) return;
           if (e.type === 'keydown') e.preventDefault();

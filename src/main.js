@@ -7,6 +7,7 @@ import { paletteAt, progressFromDistance } from './core/palette.js';
 import { rngFor, pick } from './core/rng.js';
 import events from './core/events.js';
 import { nextState, initialState } from './game/state.js';
+import { CITIES, CITY, cityUrl, keepCity } from './cities/index.js';
 import { captions } from './content/captions.js';
 import { letters } from './content/letters.js';
 import { loadProgress, saveRun } from './ui/storage.js';
@@ -15,6 +16,7 @@ import { createWorld } from './world/index.js';
 import { createFlight } from './flight/index.js';
 import { createAtmosphere } from './atmosphere/index.js';
 import { createStory } from './story/index.js';
+import { preloadCast } from './story/cast/assets.js';
 import { createUI } from './ui/index.js';
 import { createAudio } from './audio/index.js';
 import { titleShot } from './story/launch.js';
@@ -47,10 +49,13 @@ const devStart = params.has('start') ? Math.max(0, Number(params.get('start')) |
 const runRand = rngFor('run', Date.now()); // per-run randomness (captions, letters)
 
 // ---------------------------------------------------------------- wiring
+const throwerHere = preloadCast('thrower'); // on its way while the city is built
 const input = createInput(canvas);
 const world = createWorld(scene);
 const flight = createFlight(scene, camera, world, events);
 const atmosphere = createAtmosphere(renderer, scene, camera);
+// he is in the first picture: wait for him, but not for long (then the simpler figure stands in)
+await Promise.race([throwerHere, new Promise((r) => setTimeout(r, 4000))]);
 const story = createStory(scene, camera, world, flight, events);
 const ui = createUI(uiRoot, events);
 const audio = createAudio(events);
@@ -70,7 +75,10 @@ const telemetry = createTelemetry({
   mobile: matchMedia('(pointer: coarse)').matches,
   source: trafficSource({ referrer: document.referrer, search: location.search, hostname: location.hostname }),
 });
-telemetry.track('visit');
+// choosing a city loads the page again: that is still the same visit
+let cityHop = false;
+try { cityHop = sessionStorage.getItem('paperplane.hop') === '1'; sessionStorage.removeItem('paperplane.hop'); } catch { /* storage blocked */ }
+if (!cityHop) telemetry.track('visit');
 let leftOnce = false;
 const onLeave = () => { if (!leftOnce) { leftOnce = true; telemetry.track('leave', { kind: state?.name ?? '' }); } };
 addEventListener('pagehide', onLeave);
@@ -170,9 +178,18 @@ const toTitle = guarded('toTitle', async () => {
     ui.veil(false);
   }
   telemetry.track('title');
-  await ui.showTitle(progress);
+  await ui.showTitle({ ...progress, cities: CITIES, city: CITY.id, onCity: flyTo });
   startRun();
 });
+
+/** Another city: remember it, fade to paper and load the page again in it (src/cities/index.js). */
+async function flyTo(id) {
+  keepCity(id);
+  leftOnce = true; // not a goodbye
+  try { sessionStorage.setItem('paperplane.hop', '1'); } catch { /* storage blocked */ }
+  await ui.veil(true);
+  window.location.assign(cityUrl(id));
+}
 
 const startRun = guarded('startRun', async () => {
   if (!go('click')) return;
@@ -201,14 +218,14 @@ const startRun = guarded('startRun', async () => {
   if (progress.best === 0) ui.showHint(`${matchMedia('(pointer: coarse)').matches ? 'drag' : 'move the mouse'} to steer · find the wind`);
 });
 
-const onRunEnd = guarded('onRunEnd', async ({ position, surface, normal, reason } = {}) => {
+const onRunEnd = guarded('onRunEnd', async ({ position, surface, normal, reason, velocity, cameraVelocity } = {}) => {
   if (!go('end')) return;
   // how it ended: a head-on wall hit, else where it came down (street, roof, park, pond, ...)
   telemetry.track('end', { kind: reason === 'wall' ? 'wall' : (surface ?? 'street'), distance: runDistance });
   audio.cue('crumple');
   const distance = Math.round(runDistance);
   progress = saveRun({ distance, delivered: false }); // save before the vignette plays
-  const id = await story.playVignette({ position, surface, normal });
+  const id = await story.playVignette({ position, surface, normal, velocity, cameraVelocity });
   const caption = pick(runRand, captions[id] ?? captions.pigeon ?? ['']);
   ui.hideAll();
   await ui.showEndCard({

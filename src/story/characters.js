@@ -27,6 +27,8 @@ import { damp } from './cameraPaths.js';
 import { runSync } from './framing.js';
 import { figureHead, herTorso, herLower, herUpperArm, herForearm } from './herFigure.js';
 import { D, makeSoftMaterial, tintSoftMaterial } from './characterMaterial.js';
+import { castAsset } from './cast/assets.js';
+import { createModelPerson, STYLE } from './cast/person.js';
 
 // ------------------------------------------------------------------ IK (pure)
 const _d = new THREE.Vector3();
@@ -1473,7 +1475,12 @@ export function* createPersonSteps(spec) {
 }
 
 // ------------------------------------------------------------------ the cast
+/** The modelled figure (cast/person.js) once its files are here, else the drawn one. */
+const modelled = (name, material) => { const a = castAsset(name); return a && createModelPerson(a, { name, material, ...STYLE[name] }); };
+
 export function createThrower() {
+  const m = modelled('thrower');
+  if (m) return m;
   const p = createPerson({
     name: 'thrower', figure: 'him', pose: 'stand', scale: 0.98, outfit: 'sweater', sleeves: 'rolled',
     watch: { strap: 0x6a4630, case: 0xc9a35c, dial: 0xf4ecda },
@@ -1507,6 +1514,8 @@ export function* createHerSteps(seatHeight = 0.45) {
 
 export function createCleaner(material) { return runSync(createCleanerSteps(material)); }
 export function* createCleanerSteps(material) {
+  const m = modelled('cleaner', material);
+  if (m) return m;
   return yield* createPersonSteps({
     name: 'windowCleaner', pose: 'stand', scale: 1.0, hair: 'cap', outfit: 'overalls', sleeves: 'rolled', material,
     colors: {

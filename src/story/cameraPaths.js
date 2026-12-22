@@ -97,6 +97,7 @@ export function createDirector(camera) {
   const tmp = new THREE.Vector3();
   const lastSet = new THREE.Vector3();
   let mine = false;
+  let fromRoll = 0;
   return {
     look,
     /** False once something else (main, the chase camera) has moved the camera. */
@@ -112,13 +113,21 @@ export function createDirector(camera) {
       fromLook.copy(camera.position).addScaledVector(tmp, lookDist);
       look.copy(fromLook);
       lastSet.copy(camera.position);
+      fromRoll = 0;
       mine = true;
+    },
+    /** Move the blend's origin (a camera still following something): the next blend starts from here. */
+    track(pos, lookAt, roll = 0) {
+      fromPos.copy(pos);
+      fromLook.copy(lookAt);
+      fromRoll = roll;
     },
     /** Blend from the captured pose (w=0) to pos/lookAt (w=1), wl for the look. */
     blend(pos, lookAt, w, wl = w) {
       camera.position.lerpVectors(fromPos, pos, w);
       look.lerpVectors(fromLook, lookAt, wl);
       camera.lookAt(look);
+      if (fromRoll) camera.rotateZ(fromRoll * (1 - wl));
       lastSet.copy(camera.position);
     },
     set(pos, lookAt) {

@@ -25,8 +25,10 @@ import {
 } from './lifeGeo.js';
 import { WHEELS } from './shaders/vehicles.js';
 import { TRAM_LINE, generateTile } from './tiles.js';
+import { CITY } from '../cities/index.js';
 
-const CARS = 26, PARKED = 70, PEDS = 72, CYCLISTS = 10, BOATS = 4, FLOCKS = 4, PER_FLOCK = 9, PIGEONS = 30, PETALS = 280;
+const { cars: CARS, parked: PARKED, people: PEDS, cyclists: CYCLISTS, petals: PETALS, tram: TRAM } = CITY.life;
+const BOATS = 4, FLOCKS = 4, PER_FLOCK = 9, PIGEONS = 30;
 const SMOKE_CHIMNEYS = 12, PUFFS = 9;
 const RANGE = 230;           // m around the view where street life lives
 // car paint as it is on a real street: mostly white, grey and black, the odd quiet colour
@@ -226,7 +228,7 @@ export function createLife(group, mats) {
 
   // ---------------------------------------------------------------- cars
   // the first CARS instances drive, the rest stand at the kerb
-  const NC = CARS + PARKED;
+  const NC = Math.max(1, CARS + PARKED); // (a city without cars keeps one hidden instance)
   const carGeo = carGeometry();
   const carAttr = new Float32Array(NC * 4); // (type, wheel turn, lamps, steer), see shaders/vehicles.js
   const carAttrB = new InstancedBufferAttribute(carAttr, 4);
@@ -847,6 +849,12 @@ export function createLife(group, mats) {
         const lat = walkLane(p.line, p.along, ROAD_HALF + 0.9 + off, p.off, p.side);
         const pos = onLine(p.line, p.along, p.side * lat), x = pos[0], z = pos[1];
         if (far(x, z)) { if (!M) p.placed = false; peds.setMatrixAt(i, HIDE); decals.setMatrixAt(D_PED + i, HIDE); continue; }
+        if (down) { // a letter on the ground, the camera lying beside it: nobody walks over them
+          const dx = focus.x - x, dz = focus.z - z, z0 = p.line.axis === 'z';
+          if (Math.hypot(dx, dz) < 1.6) { peds.setMatrixAt(i, HIDE); decals.setMatrixAt(D_PED + i, HIDE); continue; } // already there
+          const ahead = (z0 ? dz : dx) * p.dir;
+          if (!M && !p.stand && ahead > 0 && ahead < 6 && Math.abs(z0 ? dx : dz) < 2.6) p.dir = -p.dir;
+        }
         let to = headingOf(p.line, p.dir);
         if (!p.stand) to -= Math.atan((walkLane(p.line, p.along + p.dir * 0.2, ROAD_HALF + 0.9 + off, p.off, p.side) - lat) * 5) * p.side * p.dir;
         if (p.stand) to = M ? headingOf(p.line, -1) : p.phase < 3.1 ? headingOf(p.line, 1) : p.phase; // two who talk face each other
@@ -874,7 +882,7 @@ export function createLife(group, mats) {
         _e.set(0, T.dir < 0 ? 0 : Math.PI, Math.sin(time * 1.1) * 0.002, 'YXZ');
         _q.setFromEuler(_e);
         _p.set(tramLine.x, 0.05, T.z);
-        const show = Math.hypot(tramLine.x - focus.x, T.z - focus.z) < 600;
+        const show = TRAM && Math.hypot(tramLine.x - focus.x, T.z - focus.z) < 600;
         tram.setMatrixAt(0, show ? _m.compose(_p, _q, _s.set(1, 1, 1)) : HIDE);
         if (show) layDecal(D_TRAM, _m, 0.005); else decals.setMatrixAt(D_TRAM, HIDE);
         tram.instanceMatrix.needsUpdate = true;

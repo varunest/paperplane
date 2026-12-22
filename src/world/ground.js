@@ -12,6 +12,8 @@ import { at } from './chunks.js';
 import { HS, ROAD_HALF, PX } from './grid.js';
 import { subtractRect, PLAZA_RECT, HOME_RECT } from './tiles.js';
 import { SURF, AXIS } from './surf.js';
+import { CITY } from '../cities/index.js';
+import { HOOKS } from '../cities/hooks.js';
 
 export const ROAD = lin(0x66635f);  // asphalt
 export const SETT = lin(0x7d6c60);  // old town's stone setts
@@ -54,7 +56,7 @@ const minus = (rects, cut) => rects.flatMap((r) => subtractRect(r, cut));
 
 /** A street segment's ground: carriageway, sidewalks and curbs (with its exclusions cut out). */
 function segmentGround(P, g, lod) {
-  const old = g.district === 'oldtown';
+  const old = CITY.setts || g.district === 'oldtown';
   const road = old ? SETT : ROAD;
   const walk = old ? WALK_OLD : WALK;
   const isZ = g.axis === 'z';
@@ -99,12 +101,12 @@ function crossingGround(P, c, lod) {
   const sq = { x0: c.x - HS, x1: c.x + HS, z0: c.z - HS, z1: c.z + HS };
   if (c.river) return; // the bridge deck carries the Z-street over the river here
   const keep = (r) => subtractRect(r, PLAZA_RECT);
-  P.surf(SURF.ASPHALT, AXIS.CROSS).color(ROAD);
+  P.surf(CITY.setts ? SURF.SETTS : SURF.ASPHALT, AXIS.CROSS).color(CITY.setts ? SETT : ROAD);
   for (const r of keep(sq)) flat(P, r, 0);
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       const r = { x0: c.x + (sx < 0 ? -HS : ROAD_HALF), x1: c.x + (sx < 0 ? -ROAD_HALF : HS), z0: c.z + (sz < 0 ? -HS : ROAD_HALF), z1: c.z + (sz < 0 ? -ROAD_HALF : HS) };
-      P.surf(SURF.WALK, AXIS.CROSS).color(WALK);
+      P.surf(SURF.WALK, AXIS.CROSS).color(CITY.setts ? WALK_OLD : WALK);
       for (const q of keep(r)) {
         flat(P, q, 0.125);
         if (lod !== 0) continue;
@@ -118,7 +120,7 @@ function crossingGround(P, c, lod) {
     }
   }
   P.surf(0);
-  if (lod !== 0 || c.plaza) return;
+  if (lod !== 0 || c.plaza || CITY.setts) return;
   // zebra crossings just outside the junction, on the arms that exist
   P.color(ZEBRA);
   const arms = [[0, -1], [0, 1], [-1, 0], [1, 0]];
@@ -224,6 +226,7 @@ function blockGround(P, W, blk, rect, lod) {
     if (r) flat(P, r, 0.12);
   }
   P.surf(0);
+  HOOKS.blockGround?.(P, blk, rect, lod);
 }
 
 // ------------------------------------------------------------------ plaza
@@ -344,6 +347,7 @@ function riverGround(P, W, pools, tile, lod) {
 
 /** A stone bridge carrying the Z-street at x over the river: an arched deck along Z. */
 function bridge(P, pools, x, lod) {
+  if (HOOKS.bridge) { HOOKS.bridge(P, pools, x, lod); return; }
   const zr = RIVER.z, span = BRIDGE.span, hw = BRIDGE.halfWidth;
   const n = lod === 0 ? 14 : 6;
   for (let i = 0; i < n; i++) {

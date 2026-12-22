@@ -67,3 +67,7 @@ body[data-aspect="9x16"] .tr-cta .tr-url { font-size: 56px; letter-spacing: 0.08
 .tr-cta.tr-light .tr-url { color: #ffe2c2; }
 .tr-cta.tr-light .tr-play { font-size: 60px; }
 .tr-cta.tr-light .tr-url { margin-top: 20px; font-size: 40px; }
+
+/* a small credit at the foot of the paper */
+.tr-credit { justify-content: flex-end; padding-bottom: 74px; }
+.tr-credit p { font-style: italic; font-size: 38px; letter-spacing: 0.02em; color: rgba(var(--ink), 0.78); }
